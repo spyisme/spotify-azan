@@ -1,5 +1,7 @@
 # Spotify Azan Pauser
 
+![README views](https://visitor-badge.laobi.icu/badge?page_id=spyisme.spotify-azan&left_text=views)
+
 Automatically pauses active Spotify playback around Cairo prayer times.
 
 - Checks playback every **3 seconds** from **1 minute before** each prayer through **5 minutes after**, pausing it whenever it is playing.
