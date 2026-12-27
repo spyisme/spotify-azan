@@ -21,6 +21,7 @@ import (
 	"github.com/devgianlu/go-librespot/apresolve"
 	"github.com/devgianlu/go-librespot/dealer"
 	"github.com/devgianlu/go-librespot/login5"
+	pb "github.com/devgianlu/go-librespot/proto/spotify"
 	connect "github.com/devgianlu/go-librespot/proto/spotify/connectstate"
 	"github.com/devgianlu/go-librespot/proto/spotify/connectstate/devices"
 	credentials "github.com/devgianlu/go-librespot/proto/spotify/login5/v3/credentials"
@@ -120,7 +121,10 @@ func identify(c *connect.Cluster) *route {
 
 const updates = "hm://connect-state/v1/cluster"
 
-func observe(ctx context.Context, path string, pairing bool) error {
+var pairingRequired = errors.New("Connect login missing or rejected. Run azan.py pair")
+
+func observe(ctx context.Context, path, mode string) error {
+	pairing := mode == "pair"
 	var a account
 	if pairing {
 		var raw [20]byte
@@ -129,7 +133,7 @@ func observe(ctx context.Context, path string, pairing bool) error {
 	} else {
 		data, err := os.ReadFile(path)
 		if err != nil || json.Unmarshal(data, &a) != nil || len(a.ID) != 40 || a.Username == "" || len(a.Data) == 0 {
-			return errors.New("run azan.py pair first")
+			return pairingRequired
 		}
 	}
 	id := a.ID
@@ -150,7 +154,17 @@ func observe(ctx context.Context, path string, pairing bool) error {
 		return pair(ctx, client, point, id, path)
 	}
 	if err = point.ConnectStored(ctx, a.Username, a.Data); err != nil {
-		return errors.New("Connect login failed, check connectivity or pair again")
+		var rejected *ap.AccesspointLoginError
+		if errors.As(err, &rejected) {
+			switch rejected.Message.GetErrorCode() {
+			case pb.ErrorCode_BadCredentials, pb.ErrorCode_CouldNotValidateCredentials:
+				return pairingRequired
+			}
+		}
+		return errors.New("Connect login failed, check connectivity")
+	}
+	if mode == "check" {
+		return nil
 	}
 	login := login5.NewLogin5(log, client, id, ct)
 	if err = login.Login(ctx, &credentials.StoredCredential{Username: point.Username(), Data: point.StoredCredentials()}); err != nil {
@@ -271,14 +285,17 @@ func unchanged(a, b *connect.Cluster) bool {
 }
 
 func main() {
-	if len(os.Args) != 3 || (os.Args[1] != "pair" && os.Args[1] != "watch") {
-		fmt.Fprintln(os.Stderr, "usage: azan-connect pair|watch FILE")
+	if len(os.Args) != 3 || (os.Args[1] != "pair" && os.Args[1] != "watch" && os.Args[1] != "check") {
+		fmt.Fprintln(os.Stderr, "usage: azan-connect pair|watch|check FILE")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := observe(ctx, os.Args[2], os.Args[1] == "pair"); err != nil {
+	if err := observe(ctx, os.Args[2], os.Args[1]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		if errors.Is(err, pairingRequired) {
+			os.Exit(3)
+		}
 		os.Exit(1)
 	}
 }

@@ -55,6 +55,27 @@ For optional notifications, set `WHATSAPP_TO`, `WHATSAPP_API_KEY` and, if
 needed, `WHATSAPP_PASSWORD`. Check `WHATSAPP_API_URL` before enabling it.
 Keep `config.env` and `data/` private. The latter holds both Spotify logins.
 
+### WhatsApp login reminders
+
+With WhatsApp enabled, the service checks both logins every six hours outside
+prayer pauses. Set `AUTH_WARN_DAYS` to choose how many days ahead to start
+reminders (default 7). New Web API authorizations record the date automatically.
+For older logins, set `WEB_AUTH_DATE=YYYY-MM-DD` to the original sign-in date.
+The estimate uses [Spotify's 180-day refresh lifetime](https://developer.spotify.com/personal/documentation/web-api/concepts/refresh-tokens).
+Routine access-token refreshes do not reset it.
+
+A rejected refresh token triggers a separate alert. Connect has no known
+expiry date, so its alert is triggered by a missing or rejected pairing.
+Repeated alerts for the same issue are limited to one per day. To renew,
+open the SSH tunnel described above for Web API access and run the relevant
+command on the server.
+
+```bash
+cd /opt/spotify-azan
+sudo -u spotifyazan .venv/bin/python azan.py auth   # Web API
+sudo -u spotifyazan .venv/bin/python azan.py pair   # Connect
+```
+
 ## Check the service
 
 ```bash

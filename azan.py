@@ -57,6 +57,8 @@ if 'AZAN_STATE_DIR' not in os.environ and not TOKEN_FILE.exists() and (HERE / 't
 CONNECT_FILE = ROOT / 'connect.json'
 STATE_FILE = ROOT / 'state.json'
 CACHE_FILE = ROOT / 'prayers.json'
+ALERT_FILE = ROOT / 'auth-alerts.json'
+WARN_DAYS = int(os.getenv('AUTH_WARN_DAYS', '7'))
 REDIRECT = 'http://127.0.0.1:8888/callback'
 CITY = os.getenv('CITY', 'Cairo')
 COUNTRY = os.getenv('COUNTRY', 'Egypt')
@@ -102,8 +104,41 @@ def client_id():
     return value
 
 
+def auth_notice(kind, event, message):
+    """Rate limit each warning across retries and service restarts."""
+    if not os.getenv('WHATSAPP_TO', '').strip() or not os.getenv('WHATSAPP_API_KEY', '').strip():
+        return
+    alerts = load(ALERT_FILE, {})
+    last = alerts.get(kind, {})
+    now = time.time()
+    if last.get('event') == event and now < last['retry_at']:
+        return
+    sent = send_whatsapp_message('Spotify Azan - ' + message)
+    alerts[kind] = {'event': event, 'retry_at': now + (86400 if sent else 900)}
+    atomic_json(ALERT_FILE, alerts)
+
+
+def web_login_required():
+    auth_notice('web', 'rejected', 'Web API login expired or was revoked. Run azan.py auth to restore playback control.')
+
+
+def connect_login_required():
+    auth_notice('connect', 'rejected', 'Connect pairing is missing or was rejected. Run azan.py pair. Automatic resume is disabled.')
+
+
+rejected_refresh = None
+
+
 def token_request(data):
+    global rejected_refresh
+    if rejected_refresh and data.get('refresh_token') == rejected_refresh:
+        web_login_required()
+        raise RuntimeError('Spotify authorization required. Run auth again.')
     resp = SESSION.post('https://accounts.spotify.com/api/token', data=data, timeout=20)
+    if data['grant_type'] == 'refresh_token' and resp.status_code == 400 and resp.json().get('error') == 'invalid_grant':
+        rejected_refresh = data['refresh_token']
+        web_login_required()
+        raise RuntimeError('Spotify rejected the refresh token. Run auth again.')
     resp.raise_for_status()
     try:
         return resp.json()
@@ -112,6 +147,10 @@ def token_request(data):
 
 
 def save_tokens(new, previous=None):
+    if previous is None:
+        new['authorized_on'] = dt.datetime.now(TZ).date().isoformat()
+    elif previous.get('authorized_on'):
+        new['authorized_on'] = previous['authorized_on']
     previous = previous or {}
     if not new.get('refresh_token'):
         new['refresh_token'] = previous.get('refresh_token')
@@ -124,7 +163,8 @@ def save_tokens(new, previous=None):
 
 def access_token():
     tok = load(TOKEN_FILE)
-    if not tok:
+    if not tok or not tok.get('refresh_token'):
+        web_login_required()
         raise RuntimeError('No token file. Run auth first.')
     if time.time() >= tok.get('expires_at', 0):
         new = token_request({'grant_type': 'refresh_token', 'refresh_token': tok['refresh_token'], 'client_id': client_id()})
@@ -230,6 +270,10 @@ def prayer_times(day):
     return {name: result[name] for name in PRAYERS}
 
 
+class PairingRequired(ValueError):
+    pass
+
+
 class Observer:
     # The original process must survive from capture through the final check.
     process = None
@@ -251,6 +295,8 @@ class Observer:
                 stdout=subprocess.PIPE, text=True, encoding='utf-8')
         proc = self.process
         if not proc or proc.poll() is not None:
+            if proc and proc.returncode == 3:
+                raise PairingRequired('Connect pairing required')
             raise ValueError('Connect observation ended')
         if not start:
             proc.stdin.write('verify\n')
@@ -262,6 +308,8 @@ class Observer:
                 self.close()
                 raise ValueError('Connect timed out') from None
         if not line:
+            if proc.wait() == 3:
+                raise PairingRequired('Connect pairing required')
             raise ValueError('No Connect response')
         return json.loads(line)
 
@@ -289,12 +337,14 @@ def pause_if_playing(*, capture=True):
     if not player or not player.get('is_playing'):
         return False, None
     output = None
+    pairing_failed = False
     if not capture:
         observer.close()
     else:
         try:
             output = output_identity(player, start=True)
         except (ValueError, OSError) as exc:
+            pairing_failed = isinstance(exc, PairingRequired)
             LOG.warning('Cannot verify Connect output: %s', exc)
         if not output:
             observer.close()
@@ -306,6 +356,8 @@ def pause_if_playing(*, capture=True):
         observer.close()
         raise
     LOG.info('Spotify pause requested successfully')
+    if pairing_failed:
+        connect_login_required()
     return True, output
 
 
@@ -446,13 +498,41 @@ def tick(now, timings, outputs):
             send_whatsapp_message('Spotify resumed')
 
 
+def check_logins(today):
+    # A Connect credential has no published lifetime. Check it without
+    # registering a player or issuing playback commands.
+    try:
+        result = subprocess.run([HELPER, 'check', CONNECT_FILE], timeout=max(30, TIMEOUT))
+        if result.returncode == 3:
+            connect_login_required()
+        elif result.returncode:
+            LOG.warning('Could not check Connect login')
+    except (OSError, subprocess.TimeoutExpired):
+        LOG.warning('Connect login check unavailable')
+    access_token()
+    authorized = load(TOKEN_FILE).get('authorized_on') or os.getenv('WEB_AUTH_DATE')
+    if authorized:
+        expiry = dt.date.fromisoformat(authorized) + dt.timedelta(days=180)
+        if 0 <= (expiry - today).days <= WARN_DAYS:
+            auth_notice('web', str(expiry), f'Web API authorization may expire on {expiry}. Run azan.py auth before then.')
+
+
 def run():
     LOG.info('Scheduler started for %s (%s), %s minutes before to %s after', CITY, TZ, BEFORE, AFTER)
     outputs = {}
+    next_check = 0
     while True:
         try:
             now = dt.datetime.now(TZ)
-            tick(now, prayer_times(now.date()), outputs)
+            timings = prayer_times(now.date())
+            tick(now, timings, outputs)
+            if time.monotonic() >= next_check and not outputs:
+                # Keep network health checks away from the pause window.
+                starts = (dt.datetime.combine(now.date(), dt.time.fromisoformat(t), TZ)
+                          - dt.timedelta(minutes=BEFORE) for t in timings.values())
+                if not any(0 <= (start - now).total_seconds() < 120 for start in starts):
+                    next_check = time.monotonic() + 6 * 3600
+                    check_logins(now.date())
         except Exception:
             LOG.exception('Scheduler iteration failed')
         time.sleep(INTERVAL)

@@ -83,3 +83,58 @@ class ResumeTest(unittest.TestCase):
             self.assertFalse(azan.resume_if_unchanged({'device_id': 'phone', 'output': {'deviceName': 'wired'}},
                                                       dt.datetime.now(azan.TZ)))
             request.assert_not_called()
+
+class LoginAlertsTest(unittest.TestCase):
+    def setUp(self):
+        from contextlib import ExitStack
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        stack.enter_context(patch.multiple(azan, ALERT_FILE=Path(directory.name)/'alerts.json',
+                                         ROOT=Path(directory.name), WARN_DAYS=7, rejected_refresh=None))
+        stack.enter_context(patch.dict(azan.os.environ, {'WHATSAPP_TO':'test','WHATSAPP_API_KEY':'test',
+                                                      'WEB_AUTH_DATE':'2026-10-18'}))
+        self.send = stack.enter_context(patch.object(azan, 'send_whatsapp_message', return_value=True))
+        self.check = stack.enter_context(patch.object(azan.subprocess, 'run'))
+        self.check.return_value.returncode = 0
+
+    def test_warning_window_and_pairing(self):
+        with patch.object(azan, 'access_token'), patch.object(azan, 'TOKEN_FILE', azan.ROOT/'mock.json'):
+            azan.atomic_json(azan.TOKEN_FILE, {})
+            azan.check_logins(dt.date(2027,4,8))
+            self.send.assert_not_called()
+            azan.check_logins(dt.date(2027,4,9))
+            azan.check_logins(dt.date(2027,4,9))
+            self.send.assert_called_once()
+            self.assertIn('2027-04-16', self.send.call_args.args[0])
+            self.check.return_value.returncode = 1
+            azan.check_logins(dt.date(2027,4,9))
+            self.send.assert_called_once()
+            self.check.return_value.returncode = 3
+            azan.check_logins(dt.date(2027,4,9))
+            self.assertEqual(self.send.call_count, 2)
+            self.assertIn('pair', self.send.call_args.args[0])
+    def test_invalid_grant(self):
+        with patch.object(azan.SESSION,'post') as post:
+            post.return_value.status_code = 400
+            post.return_value.json.return_value = {'error':'invalid_grant'}
+            for _ in range(2):
+                with self.assertRaises(RuntimeError):
+                    azan.token_request({'grant_type':'refresh_token','refresh_token':'test'})
+            self.send.assert_called_once()
+            post.assert_called_once()
+
+    def test_rotation_preserves_date(self):
+        with patch.object(azan, 'TOKEN_FILE', azan.ROOT/'mock.json'):
+            saved = azan.save_tokens({'refresh_token':'new'}, {'authorized_on':'2026-10-18'})
+            self.assertEqual(saved['authorized_on'],'2026-10-18')
+
+    def test_delivery_retry(self):
+        self.send.return_value = False
+        for timestamp in (100,200,1000):
+            with patch.object(azan.time,'time',return_value=timestamp):
+                azan.connect_login_required()
+        self.assertEqual(self.send.call_count,2)
