@@ -8,8 +8,8 @@ Type=simple
 User=spotifyazan
 Group=spotifyazan
 WorkingDirectory=/opt/spotify-azan
-EnvironmentFile=/opt/spotify-azan/config.env
-Environment=AZAN_STATE_DIR=/opt/spotify-azan/data
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/opt/spotify-azan/.venv/bin/python /opt/spotify-azan/azan.py run
 Restart=always
 RestartSec=15

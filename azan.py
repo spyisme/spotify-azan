@@ -9,6 +9,8 @@ import logging
 import os
 import re
 import secrets
+import subprocess
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 import sys
 import time
 import urllib.parse
@@ -18,13 +20,8 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-TZ = ZoneInfo('Africa/Cairo')
-PRAYERS = ('Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha')
-ROOT = Path(os.environ.get('AZAN_STATE_DIR', str(Path(__file__).resolve().parent)))
-TOKEN_FILE = ROOT / 'tokens.json'
-STATE_FILE = ROOT / 'state.json'
-CACHE_FILE = ROOT / 'prayers.json'
-REDIRECT = 'http://127.0.0.1:8888/callback'
+HERE = Path(__file__).resolve().parent
+HELPER = HERE / ('azan-connect.exe' if os.name == 'nt' else 'azan-connect')
 LOG = logging.getLogger('spotify-azan')
 SESSION = requests.Session()
 
@@ -52,9 +49,31 @@ def load_config():
         os.environ.setdefault(key, value)
 
 
+load_config()
+ROOT = Path(os.getenv('AZAN_STATE_DIR', HERE / 'data'))
+TOKEN_FILE = ROOT / 'tokens.json'
+if 'AZAN_STATE_DIR' not in os.environ and not TOKEN_FILE.exists() and (HERE / 'tokens.json').exists():
+    TOKEN_FILE = HERE / 'tokens.json'  # Existing local installation
+CONNECT_FILE = ROOT / 'connect.json'
+STATE_FILE = ROOT / 'state.json'
+CACHE_FILE = ROOT / 'prayers.json'
+REDIRECT = 'http://127.0.0.1:8888/callback'
+CITY = os.getenv('CITY', 'Cairo')
+COUNTRY = os.getenv('COUNTRY', 'Egypt')
+TZ = ZoneInfo(os.getenv('TIMEZONE', 'Africa/Cairo'))
+METHOD = int(os.getenv('METHOD', '5'))
+ALL_PRAYERS = ('Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha')
+PRAYERS = tuple(x.strip() for x in os.getenv('PRAYERS', ','.join(ALL_PRAYERS)).split(','))
+BEFORE = int(os.getenv('PAUSE_BEFORE_MINUTES', '1'))
+AFTER = int(os.getenv('RESUME_AFTER_MINUTES', '5'))
+INTERVAL = int(os.getenv('CHECK_SECONDS', '3'))
+TIMEOUT = int(os.getenv('CONNECT_TIMEOUT_SECONDS', '10'))
+if not set(PRAYERS) <= set(ALL_PRAYERS) or min(BEFORE, AFTER) < 0 or min(INTERVAL, TIMEOUT) < 1:
+    raise ValueError('Check prayer names, minutes and positive timeouts in config.env')
+
+
 def atomic_json(path, data):
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(ROOT, 0o700)
     temp = ROOT / ('.' + path.name + '.' + secrets.token_hex(5))
     try:
         fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -113,9 +132,14 @@ def access_token():
     return tok['access_token']
 
 
-def spotify(method, path):
+def spotify(method, path, *, before_send=None):
     for attempt in range(2):
-        resp = SESSION.request(method, 'https://api.spotify.com/v1/' + path, headers={'Authorization': 'Bearer ' + access_token()}, timeout=20)
+        token = access_token()
+        # A token refresh may take time. Recheck the output immediately before
+        # the play request, including on a retry after a 401.
+        if before_send:
+            before_send()
+        resp = SESSION.request(method, 'https://api.spotify.com/v1/' + path, headers={'Authorization': 'Bearer ' + token}, timeout=20)
         if resp.status_code == 401 and attempt == 0:
             tok = load(TOKEN_FILE)
             new = token_request({'grant_type': 'refresh_token', 'refresh_token': tok['refresh_token'], 'client_id': client_id()})
@@ -179,20 +203,20 @@ def auth():
 
 
 def prayer_times(day):
-    key = day.isoformat()
+    key = f'{day.isoformat()}:{CITY}:{COUNTRY}:{TZ}:{METHOD}'
     cache = load(CACHE_FILE, {})
     if key in cache:
-        return cache[key]
+        return {name: cache[key][name] for name in PRAYERS}
     url = 'https://api.aladhan.com/v1/timingsByCity/' + day.strftime('%d-%m-%Y')
-    response = SESSION.get(url, params={'city': 'Cairo', 'country': 'Egypt', 'method': 5,
-                                        'timezonestring': 'Africa/Cairo'}, timeout=20)
+    response = SESSION.get(url, params={'city': CITY, 'country': COUNTRY, 'method': METHOD,
+                                        'timezonestring': str(TZ)}, timeout=20)
     response.raise_for_status()
     payload = response.json()
     if payload.get('code') != 200:
         raise RuntimeError('Prayer API returned failure')
     timings = payload['data']['timings']
     result = {}
-    for prayer in PRAYERS:
+    for prayer in ALL_PRAYERS:
         match = re.match(r'^(\d{2}):(\d{2})', timings[prayer])
         if not match:
             raise ValueError('Unexpected prayer time for ' + prayer)
@@ -203,122 +227,253 @@ def prayer_times(day):
     cache = {k: v for k, v in cache.items() if k >= (day - dt.timedelta(days=2)).isoformat()}
     cache[key] = result
     atomic_json(CACHE_FILE, cache)
-    return result
+    return {name: result[name] for name in PRAYERS}
 
 
-def pause_if_playing():
+class Observer:
+    # The original process must survive from capture through the final check.
+    process = None
+
+    def close(self):
+        proc, self.process = self.process, None
+        if proc:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            proc.stdout.close()
+            proc.stdin.close()
+
+    def read(self, start):
+        if start:
+            self.close()
+            self.process = subprocess.Popen(
+                [HELPER, 'watch', CONNECT_FILE], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, text=True, encoding='utf-8')
+        proc = self.process
+        if not proc or proc.poll() is not None:
+            raise ValueError('Connect observation ended')
+        if not start:
+            proc.stdin.write('verify\n')
+            proc.stdin.flush()
+        with ThreadPoolExecutor(1) as pool:
+            try:
+                line = pool.submit(proc.stdout.readline).result(timeout=TIMEOUT)
+            except TimeoutError:
+                self.close()
+                raise ValueError('Connect timed out') from None
+        if not line:
+            raise ValueError('No Connect response')
+        return json.loads(line)
+
+
+observer = Observer()
+
+
+def output_identity(player, *, start=False):
+    device = player.get('device') or {}
+    if not device.get('id') or device.get('is_active') is not True or device.get('is_restricted'):
+        return None
+    route = observer.read(start)
+    if route and route.get('device_id') == device['id'] and route.get('output'):
+        return route
+    return None
+
+
+def player_command(action, device_id):
+    path = 'me/player/' + action
+    return path + '?' + urllib.parse.urlencode({'device_id': device_id}) if device_id else path
+
+
+def pause_if_playing(*, capture=True):
     player = spotify('GET', 'me/player')
     if not player or not player.get('is_playing'):
-        LOG.info('Spotify is not playing; no action needed')
-        return False
-    spotify('PUT', 'me/player/pause')
+        return False, None
+    output = None
+    if not capture:
+        observer.close()
+    else:
+        try:
+            output = output_identity(player, start=True)
+        except (ValueError, OSError) as exc:
+            LOG.warning('Cannot verify Connect output: %s', exc)
+        if not output:
+            observer.close()
+            LOG.info('No verified output; Spotify will stay paused')
+    device_id = (player.get('device') or {}).get('id')
+    try:
+        spotify('PUT', player_command('pause', device_id))
+    except Exception:
+        observer.close()
+        raise
     LOG.info('Spotify pause requested successfully')
+    return True, output
+
+
+class SkipResume(Exception):
+    pass
+
+
+def resume_if_unchanged(output, deadline):
+    if not output or not output.get('device_id') or not output.get('output'):
+        LOG.info('Skipping resume: original output unknown')
+        return False
+
+    def verify():
+        if dt.datetime.now(TZ) >= deadline:
+            raise SkipResume('resume window expired')
+        player = spotify('GET', 'me/player')
+        if (not player or player.get('is_playing') is not False
+                or (player.get('device') or {}).get('id') != output['device_id']
+                or output_identity(player) != output):
+            raise SkipResume('player or audio output changed or unavailable')
+        if dt.datetime.now(TZ) >= deadline:
+            raise SkipResume('resume window expired')
+
+    try:
+        spotify('PUT', player_command('play', output['device_id']), before_send=verify)
+    except (SkipResume, ValueError, OSError, RuntimeError) as exc:
+        LOG.warning('Skipping resume: %s', exc)
+        return False
+    finally:
+        observer.close()
+    LOG.info('Spotify resume requested successfully')
     return True
+
+
+def check_output():
+    player = spotify('GET', 'me/player') or {}
+    device = player.get('device') or {}
+    if not device.get('id'):
+        print('No Spotify device ID. Start playback and try again.')
+        return
+    print(f"Spotify device: {device.get('name')} ({device.get('type')})")
+    print(f"Spotify device ID: {device['id']}")
+    output = output_identity(player, start=True)
+    print(json.dumps(output['output'], indent=2) if output else 'Output unverified. Automatic resume disabled.')
 
 
 def send_whatsapp_message(message):
     recipient = os.environ.get('WHATSAPP_TO', '').strip()
     password = os.environ.get('WHATSAPP_PASSWORD', '')
 
-    if not recipient or not password:
-        LOG.warning('WhatsApp notification skipped; set WHATSAPP_PASSWORD and WHATSAPP_TO to enable')
-        return
+    api_key = os.environ.get('WHATSAPP_API_KEY', '').strip()
+    if not recipient or not api_key:
+        return True
     try:
         response = SESSION.post(
             os.environ.get('WHATSAPP_API_URL', 'https://whatsapp.spysnet.com/sendText'),
             headers={
                 'accept-language': 'en-US,en;q=0.9',
                 'content-type': 'application/json',
-                'x-api-key': "Whatsappsecretkeeeey2@1",
+                'x-api-key': api_key,
             },
             json={'to': recipient, 'content': message, 'passcode': password},
             timeout=15,
         )
         response.raise_for_status()
+        return True
     except requests.RequestException:
         LOG.exception('WhatsApp notification failed')
+        return False
 
 
 def test_pause():
-    if pause_if_playing():
+    paused, output = pause_if_playing()
+    if paused:
         send_whatsapp_message('Spotify paused for azan "Test"')
-        LOG.info('Resuming Spotify in 5 seconds')
+        LOG.info('Checking the output again in 5 seconds')
         time.sleep(5)
-        spotify('PUT', 'me/player/play')
-        LOG.info('Spotify resume requested successfully')
-        send_whatsapp_message('Spotify resumed')
+        if resume_if_unchanged(output, dt.datetime.now(TZ) + dt.timedelta(seconds=30)):
+            send_whatsapp_message('Spotify resumed')
+
+
+def tick(now, timings, outputs):
+    day = now.date()
+    state = load(STATE_FILE, {})
+    completed = set(state.get('completed', []))
+    paused = set(state.get('paused', []))
+    notified = set(state.get('notified', []))
+    retry_at = state.get('retry_at', {})
+
+    def save():
+        cutoff = (day - dt.timedelta(days=1)).isoformat()
+        atomic_json(STATE_FILE, {
+            'completed': sorted(k for k in completed if k[:10] >= cutoff),
+            'paused': sorted(k for k in paused if k[:10] >= cutoff),
+            'notified': sorted(k for k in notified if k[:10] >= cutoff),
+            'retry_at': {k: v for k, v in retry_at.items() if k[:10] >= cutoff},
+        })
+
+    for name, clock in timings.items():
+        key = f'{day.isoformat()}:{name}'
+        scheduled = dt.datetime.combine(day, dt.time.fromisoformat(clock), TZ)
+        pause_at = scheduled - dt.timedelta(minutes=BEFORE)
+        resume_at = scheduled + dt.timedelta(minutes=AFTER)
+        if now < pause_at or key in completed:
+            continue
+
+        # This alert has its own delivery state, independent of Spotify.
+        if scheduled <= now < resume_at and key not in notified and now.timestamp() >= retry_at.get(key, 0):
+            if send_whatsapp_message(f'Azan time for {name} ({clock} {TZ})'):
+                notified.add(key)
+                retry_at.pop(key, None)
+            else:
+                retry_at[key] = now.timestamp() + 30
+            save()
+
+        if now < resume_at:
+            try:
+                did_pause, output = pause_if_playing(capture=key not in paused)
+            except Exception:
+                LOG.exception('Pause attempt failed for %s; will retry', name)
+                continue
+            if did_pause and key not in paused:
+                # Keep the first output even if playback starts on another device.
+                paused.add(key)
+                outputs[key] = output
+                save()
+                send_whatsapp_message(f'Spotify paused for azan "{name}"')
+            continue
+
+        # Consume the pause before attempting play. Never retry a missed resume.
+        did_pause = key in paused
+        paused.discard(key)
+        output = outputs.pop(key, None)
+        completed.add(key)
+        retry_at.pop(key, None)
+        save()
+        if did_pause and resume_if_unchanged(output, resume_at + dt.timedelta(seconds=30)):
+            send_whatsapp_message('Spotify resumed')
 
 
 def run():
-    LOG.info('Scheduler started: Cairo, Egyptian Survey method 5, check playback every 3 seconds from 1 minute before prayer until 5 minutes after')
+    LOG.info('Scheduler started for %s (%s), %s minutes before to %s after', CITY, TZ, BEFORE, AFTER)
+    outputs = {}
     while True:
-        now = dt.datetime.now(TZ)
-        day = now.date()
         try:
-            timings = prayer_times(day)
-            state = load(STATE_FILE, {'completed': [], 'paused': []})
-            completed = set(state.get('completed', []))
-            paused = set(state.get('paused', []))
-            state_changed = False
-            for name, clock in timings.items():
-                key = f'{day.isoformat()}:{name}'
-                scheduled = dt.datetime.combine(day, dt.time.fromisoformat(clock), TZ)
-                pause_at = scheduled - dt.timedelta(minutes=1)
-                resume_at = scheduled + dt.timedelta(minutes=5)
-
-                # Keep checking throughout the whole window. Playback can start
-                # after the initial pause, so pause it again whenever needed.
-                if key not in completed and pause_at <= now < resume_at:
-                    try:
-                        did_pause = pause_if_playing()
-                    except Exception:
-                        LOG.exception('Pause attempt failed for %s; will retry', name)
-                        continue
-                    if did_pause:
-                        if key not in paused:
-                            paused.add(key)
-                            state_changed = True
-                            LOG.info('Paused for %s; scheduled prayer time is %s Cairo time', name, clock)
-                            send_whatsapp_message(f'Spotify paused for azan "{name}"')
-
-                if key in paused and now >= resume_at:
-                    try:
-                        spotify('PUT', 'me/player/play')
-                    except Exception:
-                        LOG.exception('Resume attempt failed for %s; will retry', name)
-                        continue
-                    paused.remove(key)
-                    completed.add(key)
-                    state_changed = True
-                    LOG.info('Resumed after %s', name)
-                    send_whatsapp_message('Spotify resumed')
-                elif key not in completed and key not in paused and now >= resume_at:
-                    # The service missed the pause window, or Spotify was idle.
-                    completed.add(key)
-                    state_changed = True
-
-            if state_changed:
-                atomic_json(STATE_FILE, {
-                    'completed': sorted(k for k in completed if k[:10] >= (day - dt.timedelta(days=1)).isoformat()),
-                    'paused': sorted(k for k in paused if k[:10] >= (day - dt.timedelta(days=1)).isoformat()),
-                })
+            now = dt.datetime.now(TZ)
+            tick(now, prayer_times(now.date()), outputs)
         except Exception:
             LOG.exception('Scheduler iteration failed')
-        time.sleep(3)
+        time.sleep(INTERVAL)
 
 
 def main():
-    load_config()
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=('auth', 'run', 'times', 'test-pause'))
+    parser.add_argument('command', choices=('auth', 'pair', 'run', 'times', 'test-pause', 'check-output'))
     args = parser.parse_args()
     if args.command == 'auth':
         auth()
+    elif args.command == 'pair':
+        ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+        subprocess.run([HELPER, 'pair', CONNECT_FILE], check=True)
     elif args.command == 'run':
         run()
     elif args.command == 'times':
         print(json.dumps(prayer_times(dt.datetime.now(TZ).date()), indent=2))
+    elif args.command == 'check-output':
+        check_output()
     elif args.command == 'test-pause':
         test_pause()
 
@@ -326,6 +481,8 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (RuntimeError, requests.RequestException) as exc:
+    except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
         LOG.error('%s', exc)
         sys.exit(1)
+    finally:
+        observer.close()
