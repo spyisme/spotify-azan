@@ -5,6 +5,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import sys
 import threading
 import webbrowser
 from zoneinfo import ZoneInfo, available_timezones
@@ -26,7 +27,7 @@ SETTINGS = HOME / "settings.json"
 ICON = Path(__file__).with_name("azan.ico")
 DASHBOARD = "https://developer.spotify.com/dashboard"
 PAIR_URL = "https://spotify.com/pair"
-DEFAULTS = dict(country="Egypt", city="Cairo", zone="Africa/Cairo",
+DEFAULTS = dict(mode="", country="Egypt", city="Cairo", zone="Africa/Cairo",
                 before="1", after="5", method="5", client="", enabled=False)
 ZONES = countries()
 
@@ -44,6 +45,8 @@ class App(QWidget):
         self.setWindowIcon(QIcon(str(ICON)))
         self.setFixedWidth(530)
         self.saved = {**DEFAULTS, **azan.load(SETTINGS, {})}
+        if not self.saved["mode"] and self.saved["client"]:
+            self.saved["mode"] = "connected"  # Preserve a v1.1 installation.
         self.days = {}
         self.stop = self.after_stop = None
         self.busy = False
@@ -78,15 +81,59 @@ class App(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.countdown)
         self.timer.start(1000)
-        if self.ready():
+        if not self.saved["mode"]:
+            self.choose_mode()
+        elif self.ready():
             self.launch()
         elif self.linked():
             self.pair_page()
         else:
             self.location()
 
+    @property
+    def local(self):
+        return self.saved["mode"] == "local"
+
     def ready(self):
-        return self.linked() and azan.CONNECT_FILE.is_file()
+        return self.local or (self.linked() and azan.CONNECT_FILE.is_file())
+
+    def choose_mode(self):
+        self.screen("modes", -1)
+        self.heading("Where do you listen?", "Choose how Spotify Azan should pause your music for prayer.")
+        options = [
+            ("local", "Spotify Free", "LOCAL",
+             "Pause the Spotify app on this PC with Windows media controls. No developer account or pairing needed."),
+            ("connected", "Spotify Premium", "CONNECTED",
+             "Follow playback across phones, computers and Spotify Connect devices. Requires a Client ID and pairing."),
+        ]
+        for mode, title, badge, detail in options:
+            card = button("", lambda value=mode: self.select_mode(value), "choice")
+            card.setAccessibleName(title + ". " + detail)
+            content = column(card, 17, 6)
+            content.addLayout(row(label(badge, "eyebrow"), None, label("›", "brand")))
+            content.addWidget(label(title, "brand"))
+            content.addWidget(label(detail, "sub"))
+            for child in card.findChildren(QLabel):
+                child.setAttribute(Qt.WA_TransparentForMouseEvents)
+            card.setFixedHeight(143)
+            self.body.addWidget(card)
+        self.body.addWidget(label("You can switch modes anytime in Settings.", "sub", True))
+
+    def select_mode(self, mode):
+        self.saved["mode"] = mode
+        self.location()
+
+    def switch_mode(self):
+        mode = "connected" if self.local else "local"
+        def switch():
+            self.save(mode=mode)
+            if self.ready():
+                self.launch()
+            elif self.linked():
+                self.pair_page()
+            else:
+                self.dashboard()
+        self.apply_fields(switch)
 
     def linked(self):
         return bool(self.saved["client"] and self.saved.get("linked") == self.saved["client"]
@@ -131,8 +178,9 @@ class App(QWidget):
         self.page = QWidget()
         self.outer.addWidget(self.page)
         self.body = column(self.page, gap=14)
-        self.progress.setVisible(bool(step))
-        self.progress.setText(f"STEP {step} OF 4")
+        self.progress.setVisible(step > 0 and not self.local)
+        total = 1 if self.local else 4
+        self.progress.setText(f"STEP {step} OF {total}")
         self.home_tab.setChecked(name == "home")
         self.settings_tab.setChecked(name == "settings")
         for tab in (self.home_tab, self.settings_tab):
@@ -141,8 +189,9 @@ class App(QWidget):
         self.toggle_action.setText("Stop scheduling" if self.stop else "Start scheduling")
         if step:
             self.icon.setToolTip("Spotify Azan · Setup")
+        if step > 0 and not self.local:
             bar = QHBoxLayout()
-            for i in range(4):
+            for i in range(total):
                 part = QFrame()
                 part.setFixedHeight(4)
                 part.setStyleSheet("border-radius:2px;background:" + ("#7ae6bc" if i < step else "#2a4043"))
@@ -223,10 +272,13 @@ class App(QWidget):
         self.screen("location", 1)
         self.heading("Where do you pray?", "Choose your country and city for local prayer times. Check the time zone before continuing.")
         self.fields()
+        if self.local:
+            self.body.addWidget(label("Spotify pauses 1 minute before prayer and resumes 5 minutes after if the output is unchanged. Adjust these times in Settings.", "sub"))
         self.body.addWidget(self.error)
-        self.body.addWidget(button("Continue", self.apply_fields, "primary"))
+        self.body.addLayout(row(button("Back", self.choose_mode, "quiet"), None,
+                                button("Start" if self.local else "Continue", self.apply_fields, "primary")))
 
-    def apply_fields(self):
+    def apply_fields(self, on_switch=None):
         changes = dict(country=self.country.currentText(), city=self.city.text().strip(),
                        zone=self.zone.currentText(), method=self.method.text())
         if self.view == "settings":
@@ -236,9 +288,18 @@ class App(QWidget):
         except ValueError as exc:
             self.message(str(exc))
             return
-        if self.view == "location":
+        if on_switch:
             self.save(**values)
-            self.dashboard()
+            on_switch()
+        elif self.view == "location":
+            self.save(**values)
+            if self.ready():
+                self.save(enabled=True)
+                self.launch()
+            elif self.linked():
+                self.pair_page()
+            else:
+                self.dashboard()
         elif values == self.saved:
             self.home()
         else:
@@ -371,6 +432,12 @@ class App(QWidget):
         self.body.addWidget(self.error)
         self.body.addWidget(button("Save settings", self.apply_fields, "primary"))
         self.body.addWidget(rule())
+        mode = "Free · Local" if self.local else "Premium · Connected"
+        other = "Switch to Premium" if self.local else "Switch to Local"
+        self.body.addLayout(row(label(mode, "brand"), None, button(other, self.switch_mode)))
+        if self.local:
+            self.body.addWidget(label("Controls only the Spotify desktop app on this PC. Keep Windows and Spotify running.", "sub"))
+            return
         self.body.addLayout(row(label("Spotify account", "brand"), None, button("Log out", self.logout, "danger")))
         client = self.saved["client"]
         self.body.addLayout(row(label("Client ID    " + client[:5] + "…" + client[-4:], "sub"), None,
@@ -465,7 +532,10 @@ class App(QWidget):
 
     def launch(self):
         s = self.saved
-        os.environ["SPOTIFY_CLIENT_ID"] = s["client"]
+        if self.local:
+            os.environ.pop("SPOTIFY_CLIENT_ID", None)
+        else:
+            os.environ["SPOTIFY_CLIENT_ID"] = s["client"]
         self.days.clear()
         try:
             normalize(s)
@@ -482,12 +552,21 @@ class App(QWidget):
         self.home()
 
     def schedule(self):
+        playback = None
         try:
+            if self.local:
+                from windows.local import LocalPlayback
+                playback = LocalPlayback(self.stop)
+            else:
+                playback = azan.ConnectedPlayback()
             azan.run(self.stop, lambda times: self.times.emit(dt.datetime.now(azan.TZ).date(), times),
-                     self.times.emit)
+                     self.times.emit, playback)
         finally:
-            azan.observer.close()
-            self.stopped.emit()
+            try:
+                if playback:
+                    playback.close()
+            finally:
+                self.stopped.emit()
 
     def halt(self, continuation):
         if not self.stop:
@@ -518,7 +597,33 @@ class SchedulerErrors(logging.Handler):
         window.warning.emit("A check failed. Verify your location and connection. Retrying automatically.")
 
 
+def check_local():
+    """Read-only diagnostic for packaged WinRT and Core Audio access."""
+    from windows.local import LocalPlayback, spotify_session
+    result = [1]
+
+    def probe():
+        player = LocalPlayback(threading.Event())
+        try:
+            player.connect()
+            session = spotify_session(player.manager)
+            if not session:
+                result[0] = 2
+                return
+            player.arm(session)
+            result[0] = 0 if player.pending and player.valid(player.pending) else 3
+        finally:
+            player.close()
+
+    worker = threading.Thread(target=probe, daemon=True)
+    worker.start()
+    worker.join(20)
+    return result[0]
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--check-local"]:
+        sys.exit(check_local())
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateMutexW.restype = ctypes.c_void_p
     mutex = kernel.CreateMutexW(None, False, "Local\\SpotifyAzanDesktop")

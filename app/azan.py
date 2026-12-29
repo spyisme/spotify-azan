@@ -408,7 +408,24 @@ def test_pause():
         resume_if_unchanged(output, dt.datetime.now(TZ) + dt.timedelta(seconds=30))
 
 
-def tick(now, timings, outputs):
+class ConnectedPlayback:
+    """Default backend for Linux and Windows Connected mode."""
+
+    def pause_if_playing(self, *, capture):
+        return pause_if_playing(capture=capture)
+
+    def resume_if_unchanged(self, ticket, deadline):
+        return resume_if_unchanged(ticket, deadline)
+
+    def check_logins(self, day):
+        check_logins(day)
+
+    def close(self):
+        observer.close()
+
+
+def tick(now, timings, outputs, playback=None):
+    playback = playback or ConnectedPlayback()
     day = now.date()
     state = load(STATE_FILE, {})
     completed = set(state.get('completed', []))
@@ -431,7 +448,7 @@ def tick(now, timings, outputs):
 
         if now < resume_at:
             try:
-                did_pause, output = pause_if_playing(capture=key not in paused)
+                did_pause, output = playback.pause_if_playing(capture=key not in paused)
             except Exception:
                 LOG.exception('Pause attempt failed for %s; will retry', name)
                 continue
@@ -449,7 +466,7 @@ def tick(now, timings, outputs):
         completed.add(key)
         save()
         if did_pause:
-            resume_if_unchanged(output, resume_at + dt.timedelta(seconds=30))
+            playback.resume_if_unchanged(output, resume_at + dt.timedelta(seconds=30))
 
 
 def check_logins(today):
@@ -471,7 +488,8 @@ def check_logins(today):
             auth_notice(f'Web API authorization may expire on {expiry}. Sign in again before then.')
 
 
-def run(stop=None, on_times=None, on_tomorrow=None):
+def run(stop=None, on_times=None, on_tomorrow=None, playback=None):
+    playback = playback or ConnectedPlayback()
     LOG.info('Scheduler started for %s (%s), %s minutes before to %s after', CITY, TZ, BEFORE, AFTER)
     outputs = {}
     next_check = 0
@@ -487,7 +505,7 @@ def run(stop=None, on_times=None, on_tomorrow=None):
                 last_day = now.date()
             if stop and stop.is_set():
                 break
-            tick(now, timings, outputs)
+            tick(now, timings, outputs, playback)
             if (on_tomorrow and tomorrow_loaded != now.date()
                     and time.monotonic() >= retry_tomorrow
                     and (now.strftime('%H:%M') >= max(timings.values())
@@ -496,13 +514,13 @@ def run(stop=None, on_times=None, on_tomorrow=None):
                 tomorrow = now.date() + dt.timedelta(days=1)
                 on_tomorrow(tomorrow, prayer_times(tomorrow))
                 tomorrow_loaded = now.date()
-            if time.monotonic() >= next_check and not outputs:
+            if playback.check_logins and time.monotonic() >= next_check and not outputs:
                 # Keep network health checks away from the pause window.
                 starts = (dt.datetime.combine(now.date(), dt.time.fromisoformat(t), TZ)
                           - dt.timedelta(minutes=BEFORE) for t in timings.values())
                 if not any(0 <= (start - now).total_seconds() < 120 for start in starts):
                     next_check = time.monotonic() + 6 * 3600
-                    check_logins(now.date())
+                    playback.check_logins(now.date())
         except Exception:
             LOG.exception('Scheduler iteration failed')
         if stop is None:

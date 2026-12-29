@@ -20,6 +20,8 @@ QFrame#box {background: #192c30; border-radius: 12px;}
 QFrame#rule {background: #2a4043;}
 QPushButton {border: none; border-radius: 10px; padding: 10px 15px; background: #243b40; font-weight: 600;}
 QPushButton:hover {background: #325056;}
+QPushButton#choice {background:#192e32; border:1px solid #345055; border-radius:15px; padding:0;}
+QPushButton#choice:hover, QPushButton#choice:focus {background:#20403d; border:1px solid #7ae6bc;}
 QPushButton:focus {border: 1px solid #a6eedb; padding: 9px 14px;}
 QPushButton#primary {background: #7ae6bc; color: #0b2621;}
 QPushButton#primary:hover {background: #a0f6d5;}

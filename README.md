@@ -1,24 +1,22 @@
 # Spotify Azan
 
-Automatically pause Spotify **1 minute before prayer** and resume **5 minutes after**. If Spotify reports that your headphones disconnected, your device changed, or the output is unknown, playback stays paused.
+Spotify pauses **1 minute before prayer** and can resume **5 minutes after**. If the device or audio output changes, or the app can’t verify it, Spotify stays paused.
+
+[**Download SpotifyAzan.exe**](https://github.com/spyisme/spotify-azan/releases/latest/download/SpotifyAzan.exe) · Windows 10/11 x64
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="43%" alt="Next prayer and countdown">
   <img src="docs/screenshots/settings.png" width="43%" alt="Location, prayer timing and account settings">
 </p>
 
-| Mode | Where it works | Setup |
+| Choose a mode | Where it plays | Setup |
 | --- | --- | --- |
-| Premium · Connected | Windows and Ubuntu, across Spotify Connect devices | Client ID, sign-in and pairing |
-| Free · Local | Windows desktop app only | In testing, not in v1.1 |
+| **Free · Local** | Spotify desktop app on this PC | Choose your location and press **Start** |
+| **Premium · Connected** | Phones, computers and Spotify Connect devices | Follow the sign-in and pairing steps |
 
-## Windows
+Switch modes in **Settings**. Close the window to keep the app running in the Windows tray.
 
-[**Download SpotifyAzan.exe**](https://github.com/spyisme/spotify-azan/releases/latest/download/SpotifyAzan.exe) · Windows 10/11 x64
-
-Choose your location and follow the Spotify prompts. Close the window to keep the app running in the tray.
-
-## Ubuntu
+## Ubuntu · Premium only
 
 Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard). Select **Web API**, add `http://127.0.0.1:8888/callback` as the redirect URI and copy the **Client ID**.
 
