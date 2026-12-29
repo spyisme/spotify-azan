@@ -22,7 +22,7 @@ Close the window to keep Spotify Azan running in the tray. Change modes or timin
 
 ## Cloudflare · Serverless (Premium only)
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/spyisme/spotify-azan)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/spyisme/spotify-azan-cloudflare)
 
 1. Deploy with `npm run deploy` and open your Worker URL.
 2. Sign in through Cloudflare and connect Spotify in **Settings**. By default, all members of your Cloudflare account can control playback. [Restrict access](cloudflare/README.md#first-setup) on shared accounts.
