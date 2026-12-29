@@ -471,11 +471,13 @@ def check_logins(today):
             auth_notice(f'Web API authorization may expire on {expiry}. Sign in again before then.')
 
 
-def run(stop=None, on_times=None):
+def run(stop=None, on_times=None, on_tomorrow=None):
     LOG.info('Scheduler started for %s (%s), %s minutes before to %s after', CITY, TZ, BEFORE, AFTER)
     outputs = {}
     next_check = 0
     last_day = None
+    tomorrow_loaded = None
+    retry_tomorrow = 0
     while stop is None or not stop.is_set():
         try:
             now = dt.datetime.now(TZ)
@@ -486,6 +488,14 @@ def run(stop=None, on_times=None):
             if stop and stop.is_set():
                 break
             tick(now, timings, outputs)
+            if (on_tomorrow and tomorrow_loaded != now.date()
+                    and time.monotonic() >= retry_tomorrow
+                    and (now.strftime('%H:%M') >= max(timings.values())
+                         or (not outputs and now.strftime('%H:%M') < min(timings.values())))):
+                retry_tomorrow = time.monotonic() + 60
+                tomorrow = now.date() + dt.timedelta(days=1)
+                on_tomorrow(tomorrow, prayer_times(tomorrow))
+                tomorrow_loaded = now.date()
             if time.monotonic() >= next_check and not outputs:
                 # Keep network health checks away from the pause window.
                 starts = (dt.datetime.combine(now.date(), dt.time.fromisoformat(t), TZ)

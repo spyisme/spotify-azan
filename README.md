@@ -4,17 +4,19 @@ Automatically pause Spotify **1 minute before prayer** and resume **5 minutes af
 
 You need **Spotify Premium** and one computer that stays on. Choose Windows or Ubuntu.
 
-## Connect Spotify
-
-Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard). Select **Web API**, add `http://127.0.0.1:8888/callback` as the redirect URI and copy the **Client ID**.
-
 ## Windows
 
 [**Download SpotifyAzan.exe**](https://github.com/spyisme/spotify-azan/releases/latest/download/SpotifyAzan.exe) · Windows 10/11 x64
 
-Open the app, enter your Client ID and location, then **Sign in**, **Pair** and **Start**. Close the window to keep it running in the system tray.
+1. Choose your country and city.
+2. Follow the app’s guide to create your Spotify app and copy the Client ID.
+3. Sign in, then pair the same Spotify account.
+
+The countdown starts automatically. Close the window to keep it running in the tray. Use **Settings** to change your location, pause times or account.
 
 ## Ubuntu
+
+Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard). Select **Web API**, add `http://127.0.0.1:8888/callback` as the redirect URI and copy the **Client ID**.
 
 ```bash
 sudo apt update && sudo apt install -y git python3 python3-venv golang-go

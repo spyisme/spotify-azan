@@ -1,19 +1,22 @@
-"""Windows desktop host for the same scheduler used by the Linux service."""
+"""Guided Spotify setup and a tray-hosted prayer countdown."""
 import ctypes
+import datetime as dt
 import logging
 import os
 from pathlib import Path
-import queue
 import re
-import subprocess
 import threading
-import tkinter as tk
-from tkinter import ttk, messagebox
 import webbrowser
 from zoneinfo import ZoneInfo, available_timezones
 
-from PIL import Image, ImageTk
-import pystray
+from PySide6.QtCore import Qt, QProcess, QTimer, Signal
+from PySide6.QtGui import QIcon, QIntValidator
+from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QGridLayout, QHBoxLayout,
+                               QLabel, QLineEdit, QMenu, QMessageBox, QSystemTrayIcon,
+                               QWidget)
+
+from windows.design import STYLE, Horizon, button, column, label, row, rule
+from windows.schedule import countries, normalize, upcoming
 
 HOME = Path(os.environ["LOCALAPPDATA"]) / "SpotifyAzan"
 os.environ["AZAN_STATE_DIR"] = str(HOME)
@@ -21,242 +24,514 @@ from app import azan
 
 SETTINGS = HOME / "settings.json"
 ICON = Path(__file__).with_name("azan.ico")
-BG, PANEL, WHITE, MUTED, MINT = "#102421", "#203933", "#f6faf6", "#b9d1c9", "#69edb7"
+DASHBOARD = "https://developer.spotify.com/dashboard"
+PAIR_URL = "https://spotify.com/pair"
+DEFAULTS = dict(country="Egypt", city="Cairo", zone="Africa/Cairo",
+                before="1", after="5", method="5", client="", enabled=False)
+ZONES = countries()
 
 
-class App:
-    def __init__(self, root):
-        self.root = root
-        root.title("Spotify Azan")
-        root.iconbitmap(str(ICON))
-        root.configure(bg=BG)
-        root.resizable(False, False)
-        self.events = queue.Queue()
-        self.worker = self.pair_proc = self.stop = None
-        self.saved = azan.load(SETTINGS, {})
-        self.inputs = {}
-        self.controls = []
-        self.photo = ImageTk.PhotoImage(Image.open(ICON).resize((44, 44)))
-        body = tk.Frame(root, bg=BG, padx=24, pady=18)
-        body.pack()
-        body.columnconfigure((0, 1, 2), weight=1, uniform="fields")
-        tk.Label(body, text="  Spotify Azan", image=self.photo, compound="left",
-                 bg=BG, fg=WHITE, font=("Segoe UI", 19, "bold")).grid(row=0, columnspan=2, sticky="w")
-        self.badge = tk.Label(body, text="SETUP", bg=PANEL, fg=MINT, padx=12, pady=5,
-                              font=("Segoe UI", 9, "bold"))
-        self.badge.grid(row=0, column=2, sticky="e")
-        self.field(body, 1, 0, "Client ID", "client", "", 3)
-        self.button(body, 3, 0, "Developer dashboard", lambda: webbrowser.open("https://developer.spotify.com/dashboard"))
-        self.sign = self.button(body, 3, 1, "Sign in", self.sign_in)
-        self.link = self.button(body, 3, 2, "Pair", self.pair)
-        self.field(body, 4, 0, "City", "city", "Cairo")
-        self.field(body, 4, 1, "Country", "country", "Egypt")
-        self.field(body, 4, 2, "Time zone", "zone", "Africa/Cairo")
-        self.field(body, 6, 0, "Minutes before", "before", "1")
-        self.field(body, 6, 1, "Minutes after", "after", "5")
-        self.field(body, 6, 2, "AlAdhan method", "method", "5")
-        self.times = tk.StringVar(value="Today’s prayer times will appear here.")
-        tk.Label(body, textvariable=self.times, bg=PANEL, fg=WHITE, pady=12,
-                 font=("Segoe UI", 10)).grid(row=8, columnspan=3, sticky="ew", pady=(16, 8))
-        self.status = tk.StringVar(value="Set the Web API redirect URI to " + azan.REDIRECT + " in your Spotify app.")
-        tk.Label(body, textvariable=self.status, wraplength=505, height=2, justify="left",
-                 anchor="w", bg=BG, fg=MUTED, font=("Segoe UI", 10)).grid(row=9, columnspan=3, sticky="ew")
-        self.action = self.button(body, 10, 0, "Start", self.toggle, 2)
-        self.action.configure(bg=MINT, fg=BG)
-        self.button(body, 10, 2, "Hide to tray", root.withdraw)
-        self.controls = self.controls[:-2]
-        root.protocol("WM_DELETE_WINDOW", root.withdraw)
-        self.icon = pystray.Icon("SpotifyAzan", Image.open(ICON), "Spotify Azan",
-            menu=pystray.Menu(
-                pystray.MenuItem("Open Spotify Azan", lambda: self.post(self.show), default=True),
-                pystray.MenuItem(lambda item: self.action_name, lambda: self.post(self.toggle)),
-                pystray.MenuItem("Quit", lambda: self.post(self.quit))))
-        self.action_name = "Start"
-        self.icon.run_detached()
-        self.refresh()
-        root.after(100, self.poll)
-        if self.saved.get("enabled") and self.ready():
-            self.toggle()
+class App(QWidget):
+    signed = Signal(bool)
+    times = Signal(object, object)
+    warning = Signal(str)
+    stopped = Signal()
 
-    def field(self, body, row, col, title, key, default, span=1):
-        tk.Label(body, text=title, bg=BG, fg=MUTED, font=("Segoe UI", 10)).grid(
-            row=row, column=col, sticky="w", pady=(10, 3))
-        var = tk.StringVar(value=self.saved.get(key, default))
-        self.inputs[key] = var
-        if key == "zone":
-            entry = ttk.Combobox(body, textvariable=var, values=sorted(available_timezones()), width=17)
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("shell")
+        self.setWindowTitle("Spotify Azan")
+        self.setWindowIcon(QIcon(str(ICON)))
+        self.setFixedWidth(530)
+        self.saved = {**DEFAULTS, **azan.load(SETTINGS, {})}
+        self.days = {}
+        self.stop = self.after_stop = None
+        self.busy = False
+        self.pair_proc = QProcess(self)
+        self.pair_proc.readyReadStandardError.connect(self.read_code)
+        self.pair_proc.finished.connect(self.paired)
+        self.pair_proc.errorOccurred.connect(self.pair_error)
+        self.signed.connect(self.signed_in)
+        self.times.connect(self.set_times)
+        self.stopped.connect(self.finished)
+        self.warning.connect(self.notify)
+        self.last_notice = ""
+        self.outer = column(self, 24, 18)
+        logo = QLabel()
+        logo.setPixmap(self.windowIcon().pixmap(36, 36))
+        self.home_tab = button("Home", self.home, "tab")
+        self.settings_tab = button("Settings", self.settings, "tab")
+        for tab in (self.home_tab, self.settings_tab):
+            tab.setCheckable(True)
+        self.progress = label("", "eyebrow")
+        self.outer.addLayout(row(logo, label("Spotify Azan", "brand"), None,
+                                 self.progress, self.home_tab, self.settings_tab))
+        self.page = None
+        self.icon = QSystemTrayIcon(self.windowIcon(), self)
+        self.menu = QMenu(self)
+        self.menu.addAction("Open Spotify Azan", self.reveal)
+        self.toggle_action = self.menu.addAction("Stop scheduling", self.toggle)
+        self.menu.addAction("Quit", self.quit)
+        self.icon.setContextMenu(self.menu)
+        self.icon.activated.connect(self.activate)
+        self.icon.show()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.countdown)
+        self.timer.start(1000)
+        if self.ready():
+            self.launch()
+        elif self.linked():
+            self.pair_page()
         else:
-            entry = tk.Entry(body, textvariable=var, width=17, relief="flat", bg=PANEL,
-                             insertbackground=WHITE, fg=WHITE, disabledbackground=PANEL, disabledforeground=MUTED)
-        entry.configure(font=("Segoe UI", 10))
-        entry.grid(row=row+1, column=col, columnspan=span, sticky="ew", padx=3, ipady=6)
-        self.controls.append(entry)
-
-    def button(self, body, row, col, text, command, span=1):
-        b = tk.Button(body, text=text, command=command, bg=PANEL, fg=WHITE, activebackground=MINT,
-                      relief="flat", cursor="hand2", pady=8, font=("Segoe UI", 10, "bold"))
-        b.grid(row=row, column=col, columnspan=span, sticky="ew", padx=3, pady=(10, 0))
-        self.controls.append(b)
-        return b
-
-    def post(self, callback, *args):
-        self.events.put((callback, args))
-
-    def poll(self):
-        while not self.events.empty():
-            callback, args = self.events.get()
-            callback(*args)
-        self.root.after(100, self.poll)
-
-    def show(self):
-        self.root.deiconify()
-        self.root.lift()
-        self.root.focus_force()
+            self.location()
 
     def ready(self):
-        return (azan.TOKEN_FILE.exists() and azan.CONNECT_FILE.exists()
-                and self.saved.get("linked") == self.inputs["client"].get().strip())
+        return self.linked() and azan.CONNECT_FILE.is_file()
 
-    def refresh(self):
-        busy = self.worker is not None
-        running = self.stop is not None
-        for widget in self.controls:
-            widget.configure(state="disabled" if busy else "normal")
-        self.action_name = "Stop" if running else "Start"
-        self.action.configure(text=self.action_name, state="normal" if running or not busy else "disabled")
-        label = "RUNNING" if running else "WAITING" if busy else "READY" if self.ready() else "SETUP"
-        self.badge.configure(text=label)
-        self.icon.title = "Spotify Azan · " + label.title()
-        self.icon.update_menu()
-        self.sign.configure(text="Sign in again" if azan.TOKEN_FILE.exists() else "Sign in")
-        self.link.configure(text="Pair again" if azan.CONNECT_FILE.exists() else "Pair")
+    def linked(self):
+        return bool(self.saved["client"] and self.saved.get("linked") == self.saved["client"]
+                    and azan.TOKEN_FILE.is_file())
 
-    def save(self, enabled=False):
-        self.saved.update({key: v.get().strip() for key, v in self.inputs.items()}, enabled=enabled)
+    def save(self, **changes):
+        self.saved.update(changes)
         azan.atomic_json(SETTINGS, self.saved)
-        os.environ["SPOTIFY_CLIENT_ID"] = self.saved["client"]
 
-    def start_task(self, fn, success):
-        def work():
-            try:
-                fn()
-            except Exception as exc:
-                self.post(self.finish, "Could not complete this step. Check your connection and try again.", None)
-                azan.LOG.error("Task failed (%s)", type(exc).__name__)
-            else:
-                self.post(self.finish, success, fn)
-        self.worker = threading.Thread(target=work, daemon=True)
-        self.refresh()
-        self.worker.start()
+    def activate(self, reason):
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self.reveal()
 
-    def finish(self, text, fn):
-        if fn == self.authorize:
-            self.saved["linked"] = self.saved["client"]
-            self.save()
-            azan.rejected_refresh = None
-        self.worker = self.stop = None
-        self.status.set(text)
-        self.refresh()
+    def reveal(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
 
-    def sign_in(self):
-        if not re.fullmatch(r"[A-Za-z0-9]+", self.inputs["client"].get().strip()):
-            self.status.set("Copy the Client ID from your Spotify Developer Dashboard.")
-            return
-        self.save()
-        self.status.set("Approve Spotify access in your browser within three minutes.")
-        self.start_task(self.authorize, "Signed in. Pair the same account to check your audio output.")
-
-    def authorize(self):
-        azan.auth(webbrowser.open)
-
-    def pair(self):
-        self.save()
-        self.status.set("Requesting a pairing code…")
-        self.start_task(self.pair_device, "Pairing saved. Choose your location and press Start.")
-
-    def pair_device(self):
-        with subprocess.Popen([azan.HELPER, "pair", azan.CONNECT_FILE], stderr=subprocess.PIPE,
-                              text=True, creationflags=azan.HELPER_FLAGS) as proc:
-            self.pair_proc = proc
-            try:
-                line = proc.stderr.readline()
-                code = re.search(r"with code ([A-Za-z0-9-]+)", line)
-                if not code:
-                    raise RuntimeError("Pairing failed")
-                self.post(self.status.set, "Enter code  " + code[1] + "  at spotify.com/pair. Use the same account.")
-                webbrowser.open("https://spotify.com/pair")
-                if proc.wait():
-                    raise RuntimeError("Pairing declined")
-            finally:
-                self.pair_proc = None
-
-    def toggle(self):
-        if self.stop:
-            self.save(False)
-            self.stop.set()
-            self.status.set("Stopping after the current check…")
-            return
-        if self.worker:
-            return
-        self.show()
-        if not self.ready():
-            self.status.set("Sign in and pair Spotify with the same account first.")
-            return
-        self.save()
-        s = self.saved
-        try:
-            zone = ZoneInfo(s["zone"])
-            before, after, method = (int(s[k]) for k in ("before", "after", "method"))
-            if not s["city"] or not s["country"] or min(before, after, method) < 0 or before + after == 0:
-                raise ValueError
-        except (ValueError, KeyError):
-            self.status.set("Check your city, country, time zone, method number and break length.")
-            return
-        azan.CITY, azan.COUNTRY, azan.TZ = s["city"], s["country"], zone
-        azan.BEFORE, azan.AFTER, azan.METHOD = before, after, method
-        self.save(True)
-        self.stop = threading.Event()
-        self.status.set("Loading prayer times…")
-        self.start_task(self.schedule, "Stopped. Press Start to resume scheduling.")
-
-    def schedule(self):
-        try:
-            azan.run(self.stop, lambda times: self.post(self.display_times, times))
-        finally:
-            azan.observer.close()
-
-    def display_times(self, times):
-        self.times.set("     ".join(f"{p} {t}" for p, t in times.items()))
-        self.status.set("Active in " + azan.CITY + ". Close this window to keep running in the tray.")
-
-    def notice(self, text):
-        self.status.set(text)
-        self.icon.notify(text, "Spotify Azan")
+    def closeEvent(self, event):
+        if self.icon.isSystemTrayAvailable():
+            event.ignore()
+            self.hide()
+        else:
+            self.quit()
 
     def quit(self):
         if self.stop:
             self.stop.set()
-        if self.pair_proc:
+        if self.pair_proc.state() != QProcess.NotRunning:
+            self.pair_proc.blockSignals(True)
             self.pair_proc.kill()
-        self.icon.stop()
-        self.root.destroy()
+            self.pair_proc.waitForFinished(2000)
+        self.icon.hide()
+        QApplication.quit()
+
+    def screen(self, name, step=0):
+        self.view = name
+        if self.page:
+            self.outer.removeWidget(self.page)
+            self.page.hide()
+            self.page.deleteLater()
+        self.page = QWidget()
+        self.outer.addWidget(self.page)
+        self.body = column(self.page, gap=14)
+        self.progress.setVisible(bool(step))
+        self.progress.setText(f"STEP {step} OF 4")
+        self.home_tab.setChecked(name == "home")
+        self.settings_tab.setChecked(name == "settings")
+        for tab in (self.home_tab, self.settings_tab):
+            tab.setVisible(not step)
+        self.toggle_action.setEnabled(not step and not self.busy)
+        self.toggle_action.setText("Stop scheduling" if self.stop else "Start scheduling")
+        if step:
+            self.icon.setToolTip("Spotify Azan · Setup")
+            bar = QHBoxLayout()
+            for i in range(4):
+                part = QFrame()
+                part.setFixedHeight(4)
+                part.setStyleSheet("border-radius:2px;background:" + ("#7ae6bc" if i < step else "#2a4043"))
+                bar.addWidget(part)
+            self.body.addLayout(bar)
+        self.error = label("", "warning")
+        self.error.hide()
+        QTimer.singleShot(0, self.fit)
+
+    def fit(self):
+        self.setMinimumHeight(0)
+        self.setMaximumHeight(16777215)
+        self.layout().activate()
+        self.setFixedHeight(self.outer.heightForWidth(self.width()))
+
+    def message(self, text):
+        self.error.setText(text)
+        self.error.setVisible(bool(text))
+        self.fit()
+
+    def heading(self, title, subtitle):
+        self.body.addWidget(label(title, "title"))
+        self.body.addWidget(label(subtitle, "sub"))
+
+    def fields(self, settings=False):
+        self.country = QComboBox()
+        self.country.addItems(sorted(set(ZONES) | {self.saved["country"]}))
+        self.country.setCurrentText(self.saved["country"])
+        self.city = QLineEdit(self.saved["city"])
+        self.city.setPlaceholderText("Your city")
+        self.zone = QComboBox()
+        self.zone.setMaxVisibleItems(9)
+        self.change_country(self.saved["country"], initial=True)
+        self.country.currentTextChanged.connect(self.change_country)
+        self.grid([("Country", self.country), ("City", self.city)])
+        self.method = self.number("method")
+        self.grid([("Time zone", self.zone), ("Calculation method", self.method)] if settings
+                  else [("Time zone", self.zone)])
+        if settings:
+            self.before, self.after = self.number("before"), self.number("after")
+            self.grid([("Minutes before", self.before), ("Minutes after", self.after)])
+
+    def grid(self, fields):
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(5)
+        for i, (caption, field) in enumerate(fields):
+            field.setAccessibleName(caption)
+            field.setMinimumWidth(0)
+            if isinstance(field, QComboBox):
+                field.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            grid.addWidget(label(caption, "caption"), 0, i)
+            grid.addWidget(field, 1, i)
+            grid.setColumnStretch(i, 1)
+        self.body.addLayout(grid)
+
+    def number(self, key):
+        field = QLineEdit(str(self.saved[key]))
+        field.setValidator(QIntValidator(0, 999, field))
+        return field
+
+    def change_country(self, name, initial=False):
+        zones = ZONES.get(name) or sorted(available_timezones())
+        self.zone.clear()
+        self.zone.addItems(zones)
+        if initial:
+            zone = self.saved["zone"]
+            if zone not in zones:
+                self.zone.addItem(zone)
+            self.zone.setCurrentText(zone)
+        else:
+            self.city.clear()
+            if len(zones) > 1:
+                self.zone.setPlaceholderText("Choose a time zone")
+                self.zone.setCurrentIndex(-1)
+
+    def location(self):
+        self.screen("location", 1)
+        self.heading("Where do you pray?", "Choose your country and city for local prayer times. Check the time zone before continuing.")
+        self.fields()
+        self.body.addWidget(self.error)
+        self.body.addWidget(button("Continue", self.apply_fields, "primary"))
+
+    def apply_fields(self):
+        changes = dict(country=self.country.currentText(), city=self.city.text().strip(),
+                       zone=self.zone.currentText(), method=self.method.text())
+        if self.view == "settings":
+            changes.update(before=self.before.text(), after=self.after.text())
+        try:
+            values = normalize({**self.saved, **changes})
+        except ValueError as exc:
+            self.message(str(exc))
+            return
+        if self.view == "location":
+            self.save(**values)
+            self.dashboard()
+        elif values == self.saved:
+            self.home()
+        else:
+            def apply():
+                self.save(**values)
+                self.launch()
+            self.halt(apply)
+
+    def dashboard(self):
+        self.screen("dashboard", 2)
+        self.heading("Create your Spotify app", "Spotify needs a one-time setup to let Spotify Azan control playback. Use your Premium account.")
+        self.body.addWidget(button("Open Spotify Developer Dashboard  ↗", lambda: webbrowser.open(DASHBOARD)))
+        self.body.addWidget(label("1.  Select Create app. Give it a name and description."))
+        self.body.addWidget(label("2.  Paste this address into Redirect URIs and click Add."))
+        self.body.addLayout(self.copy_row(azan.REDIRECT))
+        self.body.addWidget(label("3.  Select Web API, save, then open your app’s Settings and copy the Client ID."))
+        self.body.addLayout(row(button("Back", self.location, "quiet"), None,
+                                button("I have my Client ID", self.login, "primary")))
+
+    def copy_row(self, text):
+        box = QLineEdit(text)
+        box.setReadOnly(True)
+        def copy():
+            QApplication.clipboard().setText(text)
+            btn.setText("Copied")
+        btn = button("Copy", copy)
+        return row(box, btn)
+
+    def login(self):
+        self.screen("login", 3)
+        self.heading("Sign in to Spotify", "Paste the Client ID from your Spotify app. Your Client Secret stays with Spotify.")
+        self.client = QLineEdit(self.saved["client"])
+        self.client.setPlaceholderText("Paste Client ID")
+        self.grid([("Client ID", self.client)])
+        self.body.addWidget(label("Approve playback access in your browser, then return here. The sign-in link lasts three minutes.", "sub"))
+        self.body.addWidget(self.error)
+        self.back = button("Back", self.dashboard, "quiet")
+        self.sign = button("Sign in with Spotify  ↗", self.sign_in, "primary")
+        self.body.addLayout(row(self.back, None, self.sign))
+        self.client.setFocus()
+
+    def sign_in(self):
+        client = self.client.text().strip()
+        if not re.fullmatch(r"[A-Za-z0-9]{32}", client):
+            self.message("Paste the 32-character Client ID from your app’s Settings.")
+            return
+        os.environ["SPOTIFY_CLIENT_ID"] = client
+        self.save(client=client)
+        self.sign.setDisabled(True)
+        self.client.setDisabled(True)
+        self.back.setDisabled(True)
+        self.sign.setText("Waiting for Spotify…")
+        self.message("")
+        def auth():
+            try:
+                azan.auth(webbrowser.open)
+            except Exception:
+                self.signed.emit(False)
+            else:
+                self.signed.emit(True)
+        threading.Thread(target=auth, daemon=True).start()
+
+    def signed_in(self, success):
+        if not success:
+            self.login()
+            self.message("Sign-in failed or timed out. Check your Client ID and redirect URI, then retry.")
+            return
+        azan.rejected_refresh = None
+        self.save(linked=self.saved["client"], enabled=False)
+        self.pair_page()
+
+    def pair_page(self):
+        self.screen("pair", 4)
+        self.heading("Pair your audio output", "This lets Spotify Azan check whether your headphones are still connected before resuming.")
+        self.body.addWidget(label("Get a code, then enter it at Spotify Pair using the same account. Keep the code private.", "sub"))
+        self.code = label("", "code", True)
+        self.body.addWidget(self.code)
+        self.code.hide()
+        self.get_code = button("Get pairing code", self.pair, "primary")
+        self.body.addWidget(self.get_code)
+        self.open_pair = button("Copy code and open Spotify Pair  ↗", self.go_pair, "primary")
+        self.open_pair.hide()
+        self.body.addWidget(self.open_pair)
+        self.body.addWidget(self.error)
+        self.body.addWidget(button("Use another account", self.logout, "quiet"))
+
+    def pair(self):
+        self.message("")
+        self.code.show()
+        self.code.setText("…")
+        self.fit()
+        self.get_code.setDisabled(True)
+        self.buffer = ""
+        self.pair_proc.start(str(azan.HELPER), ["pair", str(azan.CONNECT_FILE)])
+
+    def read_code(self):
+        self.buffer += bytes(self.pair_proc.readAllStandardError()).decode(errors="replace")
+        match = re.search(r"with code ([A-Za-z0-9-]+) before", self.buffer)
+        if match and self.view == "pair":
+            self.code.setText(match[1])
+            self.get_code.hide()
+            self.open_pair.show()
+            self.fit()
+
+    def go_pair(self):
+        QApplication.clipboard().setText(self.code.text())
+        webbrowser.open(PAIR_URL)
+        self.open_pair.setText("Open Spotify Pair again  ↗")
+
+    def pair_error(self, error):
+        if error == QProcess.FailedToStart:
+            self.paired(1)
+
+    def paired(self, code):
+        if self.view != "pair":
+            return
+        if code or not self.ready():
+            self.pair_page()
+            self.message("Pairing failed or expired. Check your connection and request a new code.")
+            return
+        self.save(enabled=True)
+        self.launch()
+        self.reveal()
+
+    def settings(self):
+        if self.busy:
+            return
+        self.screen("settings")
+        self.fields(settings=True)
+        self.body.addWidget(self.error)
+        self.body.addWidget(button("Save settings", self.apply_fields, "primary"))
+        self.body.addWidget(rule())
+        self.body.addLayout(row(label("Spotify account", "brand"), None, button("Log out", self.logout, "danger")))
+        client = self.saved["client"]
+        self.body.addLayout(row(label("Client ID    " + client[:5] + "…" + client[-4:], "sub"), None,
+                                button("Change Client ID", lambda: self.logout(True))))
+        self.body.addWidget(label("Spotify Azan uses PKCE. Manage your Client Secret in Spotify’s dashboard.", "sub"))
+        self.body.addLayout(row(button("Manage secret  ↗", lambda: webbrowser.open(DASHBOARD), "quiet"),
+                                None, button("Pair again", lambda: self.halt(self.pair_page))))
+
+    def logout(self, change=False):
+        title = "Change Client ID" if change else "Log out"
+        if QMessageBox.question(self, title, "Stop scheduling and remove both Spotify logins from this PC? Your location and prayer settings will stay saved.") != QMessageBox.Yes:
+            return
+        def clear():
+            if self.pair_proc.state() != QProcess.NotRunning:
+                self.pair_proc.blockSignals(True)
+                self.pair_proc.kill()
+                self.pair_proc.waitForFinished(3000)
+                self.pair_proc.blockSignals(False)
+            for path in (azan.TOKEN_FILE, azan.CONNECT_FILE, azan.STATE_FILE):
+                path.unlink(missing_ok=True)
+            azan.rejected_refresh = None
+            os.environ.pop("SPOTIFY_CLIENT_ID", None)
+            self.save(client="" if change else self.saved["client"], enabled=False, linked="")
+            self.days.clear()
+            self.login()
+        self.halt(clear)
+
+    def home(self):
+        if self.busy:
+            return
+        self.screen("home")
+        self.body.addWidget(label(f"{self.saved['country']}   /   {self.saved['city']}", "sub", True))
+        scene = Horizon()
+        scene.setFixedHeight(355)
+        box = column(scene, 20, 1)
+        box.addSpacing(37)
+        box.addWidget(label("NEXT PRAYER", "eyebrow", True))
+        self.name = label("Loading…", "prayer", True)
+        self.clock = label("", "clock", True)
+        self.at = label("", "sub", True)
+        for widget in (self.name, self.clock, self.at):
+            widget.setWordWrap(False)
+            box.addWidget(widget)
+        box.addStretch()
+        self.body.addWidget(scene)
+        self.body.addWidget(self.error)
+        if not self.stop:
+            self.body.addWidget(button("Start scheduling", self.toggle, "primary"))
+        self.countdown()
+
+    def set_times(self, date, times):
+        if self.view == "home" and not self.busy:
+            self.message("")
+        self.days[date] = times
+        self.days = {day: data for day, data in self.days.items() if day >= dt.datetime.now(azan.TZ).date()}
+        self.countdown()
+
+    def countdown(self):
+        if not self.stop:
+            if self.view not in ("home", "settings"):
+                return
+            self.icon.setToolTip("Spotify Azan · Stopped")
+            if self.view == "home":
+                self.name.setText("Stopped")
+            return
+        now = dt.datetime.now(azan.TZ)
+        result = upcoming(now, self.days)
+        if not result:
+            self.icon.setToolTip("Spotify Azan · Loading prayer times")
+            if self.view == "home":
+                self.name.setText("Loading…")
+                self.clock.clear()
+                self.at.clear()
+            return
+        prayer, at, clock = result
+        when = ("Tomorrow" if at.date() != now.date() else "Today") + at.strftime(" at %I:%M %p").replace("at 0", "at ")
+        self.icon.setToolTip(f"{prayer} in {clock} · {when}")
+        if self.view == "home":
+            self.name.setText(prayer)
+            self.clock.setText("in " + clock)
+            self.at.setText(when)
+
+    def toggle(self):
+        if self.busy or not self.ready():
+            return
+        if self.stop:
+            self.save(enabled=False)
+            self.halt(self.home)
+        else:
+            self.save(enabled=True)
+            self.launch()
+
+    def launch(self):
+        s = self.saved
+        os.environ["SPOTIFY_CLIENT_ID"] = s["client"]
+        self.days.clear()
+        try:
+            normalize(s)
+            azan.CITY, azan.COUNTRY, azan.TZ = s["city"], s["country"], ZoneInfo(s["zone"])
+            azan.BEFORE, azan.AFTER, azan.METHOD = (int(s[k]) for k in ("before", "after", "method"))
+        except (ValueError, KeyError):
+            self.settings()
+            self.message("Check your saved settings.")
+            return
+        if s["enabled"]:
+            self.last_notice = ""
+            self.stop = threading.Event()
+            threading.Thread(target=self.schedule, daemon=True).start()
+        self.home()
+
+    def schedule(self):
+        try:
+            azan.run(self.stop, lambda times: self.times.emit(dt.datetime.now(azan.TZ).date(), times),
+                     self.times.emit)
+        finally:
+            azan.observer.close()
+            self.stopped.emit()
+
+    def halt(self, continuation):
+        if not self.stop:
+            continuation()
+            return
+        self.busy = True
+        self.after_stop = continuation
+        self.page.setDisabled(True)
+        self.message("Finishing the current check…")
+        self.stop.set()
+
+    def finished(self):
+        self.busy = False
+        self.stop = None
+        callback, self.after_stop = self.after_stop, None
+        (callback or self.home)()
+
+    def notify(self, text):
+        if self.view == "home" and not self.busy:
+            self.message(text)
+        if self.last_notice != text:
+            self.icon.showMessage("Spotify Azan", text)
+            self.last_notice = text
 
 
 class SchedulerErrors(logging.Handler):
     def emit(self, record):
-        app.post(app.status.set, "A check failed. Verify your settings and internet connection. Retrying automatically.")
+        window.warning.emit("A check failed. Verify your location and connection. Retrying automatically.")
 
 
 if __name__ == "__main__":
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateMutexW.restype = ctypes.c_void_p
     mutex = kernel.CreateMutexW(None, False, "Local\\SpotifyAzanDesktop")
-    if ctypes.get_last_error() == 183:
-        messagebox.showinfo("Spotify Azan", "Already running. Open Spotify Azan from the system tray.")
+    duplicate = ctypes.get_last_error() == 183
+    app = QApplication([])
+    app.setStyle("Fusion")
+    app.setStyleSheet(STYLE)
+    app.setQuitOnLastWindowClosed(False)
+    if duplicate:
+        QMessageBox.information(None, "Spotify Azan", "Already running. Open Spotify Azan from the system tray.")
     else:
-        ctypes.windll.user32.SetProcessDPIAware()
-        root = tk.Tk()
-        app = App(root)
-        azan.auth_notice = lambda text: app.post(app.notice, text)
+        window = App()
+        azan.auth_notice = window.warning.emit
         azan.LOG.addHandler(SchedulerErrors(logging.ERROR))
-        root.mainloop()
+        window.show()
+        app.exec()
