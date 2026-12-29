@@ -7,7 +7,7 @@ One deployment serves one Spotify Premium account. The scheduler runs even when 
 ## First setup
 
 1. Click **Deploy to Cloudflare**. Keep `npm run deploy` as the deploy command. It tries to protect this Worker with Cloudflare Access.
-2. Open the Worker URL. Sign in or follow **Finish securing your dashboard** if automatic setup was unavailable. Allow only your email. On shared accounts, **Cloudflare account** includes every member.
+2. Open the Worker URL. Sign in or follow **Finish securing your dashboard**. The defaults are **All traffic**, **Cloudflare account** and **7 days**. On shared accounts, choose an email-only policy for personal use.
 3. In **Settings**, copy the redirect URI. Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), choose **Web API** and add that exact URI. It ends with `/callback`.
 4. Paste the Client ID, choose your location, check the calculation method and select **Save and connect Spotify**. Approve access in Spotify. No Client Secret or pairing code is needed.
 5. Enable scheduling and save. Home shows the next scheduled check. If upgrading from the minute-by-minute scheduler, open Home once after deploying to start the clock.
@@ -43,4 +43,4 @@ Use Node 24. Run `npm ci` and `npm test`. To run locally, add [a simulated Acces
 
 For manual deployment, create a D1 database, replace the placeholder `database_id` in your local Wrangler config and run `npm run deploy`. The Worker initializes the schema automatically.
 
-The deploy script uses the deployment token’s [user email](https://developers.cloudflare.com/api/resources/user/methods/get/) and needs permission to read and create [Access applications](https://developers.cloudflare.com/workers/configuration/cloudflare-access/). Use a personal deployment identity. If the token belongs to a different person, that person could receive dashboard access. Existing policies are left in place. The management token stays in the build environment.
+The deploy script needs permission to read and create [Access applications](https://developers.cloudflare.com/workers/configuration/cloudflare-access/). It protects only this Worker and leaves existing policies in place. The management token stays in the build environment.

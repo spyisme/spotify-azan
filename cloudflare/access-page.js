@@ -7,8 +7,9 @@ export function accessPage(denied=false) {
     <ol>
       <li>Open <b>Workers &amp; Pages</b> and select this Worker.</li>
       <li>Under <b>Access</b>, choose <b>Protect this Worker behind Access</b> and select <b>All traffic</b>.</li>
-      <li>Allow only your email, then select <b>Apply Access</b>. Return here to sign in.</li>
+      <li>Choose <b>Cloudflare account</b>, set the session to <b>7 days</b> and select <b>Apply Access</b>.</li>
     </ol>
+    <p>On a shared account, choose an email-only policy if you want to keep playback controls to yourself.</p>
     <a class="button" href="https://dash.cloudflare.com/?to=/:account/workers-and-pages" target="_blank" rel="noopener noreferrer">Open Cloudflare ↗</a>`;
   return new Response(`<!doctype html>
 <html lang="en"><head>

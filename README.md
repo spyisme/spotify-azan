@@ -25,7 +25,7 @@ Close the window to keep Spotify Azan running in the tray. Change modes or timin
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/spyisme/spotify-azan)
 
 1. Deploy with `npm run deploy` and open your Worker URL.
-2. Sign in through Cloudflare and connect Spotify in **Settings**. If Access needs setup, follow the steps on screen.
+2. Sign in through Cloudflare and connect Spotify in **Settings**. By default, all members of your Cloudflare account can control playback. [Restrict access](cloudflare/README.md#first-setup) on shared accounts.
 3. Turn on **Enable scheduling** and save. Check **Activity** for recent events.
 
 **Manual resume is the default.** Optional auto-resume checks the Spotify device once a minute. It cannot detect unplugged headphones, so music could resume on speakers. [Setup and limitations](cloudflare/README.md)

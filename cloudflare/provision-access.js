@@ -37,14 +37,12 @@ export async function configureAccess(deployed,token,account,request=fetch) {
     }
     if (page>=(data.result_info?.total_pages ?? 1)) break;
   }
-  // An account-scoped build token may have no human identity. Never guess an owner.
-  const {email}= (await api("/user")).result;
-  if (typeof email!=="string" || !/^[^@\s]+@[^@\s]+$/.test(email)) throw Error("No user email");
   const created=await api(path,{
-    type:"self_hosted",name:"Spotify Azan - "+name,
+    type:"self_hosted",name:"Spotify Azan - "+name,session_duration:"168h",
     destinations:[{type:"worker",worker_id:tag}],
-    policies:[{name:"Deployment owner",decision:"allow",include:[{email:{email}}]}]
+    policies:[{name:"Cloudflare account",decision:"allow",
+      include:[{cloudflare_account_member:{account_id:account}}]}]
   });
   if (!created.result?.id) throw Error("Creation unconfirmed");
-  return "Created an email-only policy for the deploying user.";
+  return "Protected all Worker traffic for Cloudflare account members with a seven-day session.";
 }
