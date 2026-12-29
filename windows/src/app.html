@@ -1,0 +1,205 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101d20;color:#f5faf8;font:14px "Segoe UI",sans-serif;color-scheme:dark;user-select:none}
+main{padding:22px 24px;display:grid;gap:15px}
+header,.row{display:flex;align-items:center;gap:10px}
+header{margin-bottom:4px}
+strong{font-size:17px;font-weight:600}
+b{font-weight:600}
+.space{flex:1}
+h1{font-size:26px;font-weight:600;margin:0}
+p{margin:0;color:#b1c4c6;line-height:1.5}
+small{font-size:12px;color:#85e8c3;letter-spacing:1px;font-weight:600}
+button,input,select{font:inherit;color:inherit;border:0;border-radius:10px;padding:10px 15px;background:#243b40}
+button{cursor:pointer;font-weight:600;transition:background .13s}
+button:hover{background:#325056}
+:focus-visible{outline:2px solid #85e8c3;outline-offset:1px}
+button:disabled{opacity:.55;cursor:wait}
+.good{color:#0b2621;background:#7ae6bc}
+.good:hover{background:#98f4d2}
+.quiet{background:transparent}
+.card{text-align:left;display:grid;gap:6px;padding:16px 18px;border-radius:15px;background:#192e32;border:1px solid #345055}
+.card:hover{background:#20403d;border-color:#7ae6bc}
+.card p{font-weight:400}
+.card small:after{content:'›';float:right;color:white;font-size:20px;line-height:16px}
+.center{text-align:center;overflow-wrap:anywhere}
+label{font-weight:600;color:#cadada;font-size:13px;display:grid;gap:6px;flex:1;min-width:0}
+input,select{width:100%;min-width:0;background:#192e32;color:white;border:1px solid #345055;font:14px "Segoe UI";padding:10px}
+hr{width:100%;border:0;border-top:1px solid #2a4043;margin:0}
+#message{color:#ffcd98;overflow-wrap:anywhere}
+#message:empty{display:none}
+#sky{text-align:center;padding-top:52px;height:355px;background:url(data:image/png;base64,__SKY__) center/100% 100% no-repeat}
+#name{font-size:43px;font-weight:600}
+#clock{font-size:57px;font-weight:300;color:#92f1cb}
+#code{user-select:text;color:#85e8c3;font:600 28px Consolas;letter-spacing:3px}
+</style>
+<main id="app"><div id="message" role="status"></div></main>
+<script>
+const zones=__ZONES__;
+const $=id=>document.getElementById(id);
+let s,ready,linked,screenName='',times=[],busy=false,tip='',warning='';
+const send=(action,extra={})=>window.ipc.postMessage(JSON.stringify({action,...extra}));
+const local=()=>s.mode==='local';
+function button(text,handler,cls=''){
+ const b=document.createElement('button');
+ b.textContent=text;b.className=cls;b.onclick=handler;
+ return b;
+}
+function page(name,body,step=0){
+ screenName=name;
+ $('app').innerHTML='<header><img src="data:image/png;base64,__LOGO__" width="36"><strong>Spotify Azan</strong><div class="space"></div></header>'+body+'<div id="message" role="status"></div>';
+ const head=document.querySelector('header');
+ if(name==='home'||name==='settings'){
+ head.append(button('Home',home,name==='home'?'':'quiet'),button('Settings',settings,name==='settings'?'':'quiet'));
+ }else if(step&&!local()){
+ head.insertAdjacentHTML('beforeend','<small>STEP '+step+' OF 4</small>');
+ head.insertAdjacentHTML('afterend','<div class="row">'+[1,2,3,4].map(i=>'<div class="space" style="height:4px;border-radius:3px;background:'+(i<=step?'#7ae6bc':'#2a4043')+'"></div>').join('')+'</div>');
+ }
+}
+function message(text){$('message').textContent=text}
+function lock(value){
+ busy=value;
+ document.querySelectorAll('button,input,select').forEach(b=>b.disabled=value);
+}
+function submit(action='save'){
+ if(busy)return;
+ lock(true);
+ if(action==='login')message('Waiting for Spotify in your browser…');
+ if(action==='pair')message('Getting your code…');
+ send(action,{settings:s});
+}
+function modes(){
+ page('modes',`<h1>Where do you listen?</h1><p>Choose how Spotify Azan should pause your music for prayer.</p>
+ <button class="card" onclick="choose('local')"><small>LOCAL</small><strong>Spotify Free</strong><p>Pause the Spotify app on this PC with Windows media controls. No developer account or pairing needed.</p></button>
+ <button class="card" onclick="choose('connected')"><small>CONNECTED</small><strong>Spotify Premium</strong><p>Follow playback across phones, computers and Spotify Connect devices. Requires a Client ID and pairing.</p></button>
+ <p class="center">You can switch modes anytime in Settings.</p>`);
+}
+function choose(mode){
+ s.mode=mode;
+ page('location',`<h1>Where do you pray?</h1><p>Choose your country and city for local prayer times. Check the time zone before continuing.</p>`+fields(false)+
+ (local()?'<p>Spotify pauses before prayer and resumes only if the output is unchanged. Adjust the timing in Settings.</p>':'')+
+ `<div class="row"><button class="quiet" onclick="modes()">Back</button><div class="space"></div><button class="good" onclick="saveFields(false)">`+(local()?'Start':'Continue')+'</button></div>',1);
+ fill();
+}
+function fields(full){
+ return `<div class="row"><label>Country<select id="country"></select></label><label>City<input id="city" maxlength="100"></label></div>
+ <div class="row"><label>Time zone<select id="zone"></select></label>`+(full?`<label>Calculation method<input id="method" type="number" min="0" max="999"></label></div>
+ <div class="row"><label>Minutes before<input id="before" type="number" min="0" max="999"></label><label>Minutes after<input id="after" type="number" min="0" max="999"></label>`:'')+'</div>';
+}
+function fill(){
+ for(const c of Object.keys(zones))$('country').add(new Option(c,c));
+ $('country').value=s.country;
+ function update(initial){
+ const list=zones[$('country').value]||[];
+ $('zone').replaceChildren(...list.map(z=>new Option(z,z)));
+ if(initial)$('zone').value=s.zone;
+ else{ $('city').value=''; if(list.length>1)$('zone').selectedIndex=-1; }
+ }
+ $('country').onchange=()=>update(false);update(true);
+ for(const k of ['city','method','before','after'])if($(k))$(k).value=s[k];
+}
+function saveFields(change){
+ const draft={...s};
+ for(const k of ['country','city','zone','method','before','after'])if($(k))draft[k]=$(k).value.trim();
+ if(!draft.country||!draft.zone||!draft.city)return message('Choose your country, city and time zone.');
+ if(!['method','before','after'].every(k=>/^\d{1,3}$/.test(draft[k]))||+draft.before + +draft.after===0)return message('Use whole numbers from 0 to 999 and a break of at least one minute.');
+ if(change)draft.mode=local()?'connected':'local';
+ if(screenName==='location'||change)draft.enabled=true;
+ if(screenName==='settings'&&JSON.stringify(draft)===JSON.stringify(s))return home();
+ s=draft;submit();
+}
+function dashboard(){
+ page('dashboard',`<h1>Create your Spotify app</h1><p>Use your Premium account for this one-time setup.</p>
+ <button onclick="send('dashboard')">Open Spotify Developer Dashboard ↗</button>
+ <span>1. Select Create app. Give it a name and description.</span>
+ <span>2. Paste this address into Redirect URIs and click Add.</span>
+ <div class="row"><input readonly value="http://127.0.0.1:8888/callback" id="uri"><button onclick="copy('uri')">Copy</button></div>
+ <span>3. Select Web API, save, then open your app’s Settings and copy the Client ID.</span>
+ <div class="row"><button onclick="choose('connected')" class="quiet">Back</button><div class="space"></div><button class="good" onclick="login()">I have my Client ID</button></div>`,2);
+}
+function copy(id){
+ const r=document.createRange();r.selectNodeContents($(id));const selection=getSelection();selection.removeAllRanges();selection.addRange(r);
+ if(id==='uri')$('uri').select();
+ if(document.execCommand('copy'))message('Copied');
+}
+function login(){
+ page('login',`<h1>Sign in to Spotify</h1><p>Your Client Secret stays with Spotify.</p>
+ <label>Client ID<input id="client" placeholder="Paste Client ID"></label>
+ <p>Approve playback access in your browser, then return here. The link lasts three minutes.</p>
+ <div class="row"><button class="quiet" onclick="dashboard()">Back</button><div class="space"></div><button class="good" id="sign">Sign in with Spotify ↗</button></div>`,3);
+ $('client').value=s.client;
+ $('sign').onclick=()=>{
+ let id=$('client').value.trim();
+ if(!/^[a-z0-9]{32}$/i.test(id))return message('Paste the 32-character Client ID.');
+ s.client=id;submit('login');
+ };
+}
+function pair(){
+ page('pair',`<h1>Pair your audio output</h1><p>This lets Spotify Azan check whether your headphones are still connected before resuming.</p>
+ <p>Enter the code at Spotify Pair with the same account. Keep the code private.</p>
+ <div class="center" id="code"></div>
+ <button class="good" id="get" onclick="submit('pair')">Get pairing code</button>
+ <button class="quiet" onclick="logout(false)">Use another account</button>`,4);
+}
+function logout(change){
+ if(confirm('Stop scheduling and remove both Spotify logins from this PC? Your location and prayer settings will stay saved.')){
+ if(change)s.client='';
+ submit('logout');
+ }
+}
+function settings(){
+ page('settings',fields(true)+`
+ <button class="good" onclick="saveFields(false)">Save settings</button><hr>
+ <div class="row"><strong class="space">`+(local()?'Free · Local':'Premium · Connected')+`</strong><button onclick="saveFields(true)">Switch to `+(local()?'Premium':'Local')+'</button></div>'+
+ (local()?'<p>Controls only the Spotify desktop app on this PC. Keep Windows and Spotify running.</p>':`
+ <div class="row"><strong class="space">Spotify account</strong><button onclick="logout(false)">Log out</button></div>
+ <div class="row"><p class="space" id="clientHint"></p><button onclick="logout(true)">Change Client ID</button></div>
+ <p>Spotify Azan uses PKCE. Manage your Client Secret in Spotify’s dashboard.</p>
+ <div class="row"><button class="quiet" onclick="send('dashboard')">Manage secret ↗</button><div class="space"></div><button onclick="pair()">Pair again</button></div>`));
+ fill();
+ if(!local())$('clientHint').textContent='Client ID    '+s.client.slice(0,5)+'…'+s.client.slice(-4);
+}
+function home(){
+ page('home',`<p id="place" class="center"></p><section id="sky"><small>NEXT PRAYER</small><div id="name"></div><div id="clock"></div><p id="time"></p></section>`+
+ (s.enabled?'':'<button class="good" onclick="toggle()">Start scheduling</button>'));
+ $('place').textContent=s.country+'   /   '+s.city;
+ message(warning);tick();
+}
+function toggle(){if(!busy&&ready){s.enabled=!s.enabled;submit()}}
+function tick(){
+ if(!s||!ready)return;
+ const now=Date.now()/1000,next=s.enabled&&times.find(t=>t[1]>now);
+ let name=s.enabled?'Loading…':'Stopped',clock='',time='';
+ if(next){
+ const [prayer,at]=next,n=Math.ceil(at-now),pad=x=>String(x).padStart(2,'0');
+ name=prayer;
+ clock='in '+Math.floor(n/3600)+':'+pad(Math.floor(n/60)%60)+':'+pad(n%60);
+ const day=t=>new Date(t*1000).toLocaleDateString('en-US',{timeZone:s.zone});
+ time=(day(now)===day(at)?'Today':'Tomorrow')+' at '+new Date(at*1000).toLocaleTimeString('en-US',{timeZone:s.zone,hour:'numeric',minute:'2-digit'});
+ }
+ const text=warning||name+' '+clock+' '+time;
+ if(tip!==text){tip=text;send('tip',{text})}
+ if(screenName==='home'){$('name').textContent=name;$('clock').textContent=clock;$('time').textContent=time}
+}
+function receive(v){
+ if(v.toggle)return toggle();
+ if(v.error){lock(false);if(screenName==='pair')pair();message(v.error);return}
+ if(v.warning){warning=v.warning;if(screenName==='home')message(warning);return}
+ if(v.times){times=v.times;if(warning.startsWith('Check your location')){warning='';if(screenName==='home')message('')}tick();return}
+ if(v.code){
+ $('code').textContent=v.code;
+ $('get').disabled=false;$('get').textContent='Copy code and open Spotify Pair ↗';
+ $('get').onclick=()=>{copy('code');send('pairSite')};message('');return
+ }
+ if(v.settings){
+ lock(false);s=v.settings;ready=v.ready;linked=v.linked;times=[];warning='';
+ if(!s.mode)modes();else if(ready)home();else if(linked)pair();else if(v.action==='logout')login();else dashboard();
+ }
+}
+new ResizeObserver(()=>send('resize',{height:$('app').offsetHeight})).observe($('app'));
+setInterval(tick,1000);
+send('start');
+</script>

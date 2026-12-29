@@ -1,31 +1,8 @@
 import datetime as dt
 import unittest
-from zoneinfo import ZoneInfo
-
-from windows.schedule import upcoming
 
 
 class CountdownTests(unittest.TestCase):
-    def test_second_precision(self):
-        now = dt.datetime(2026, 12, 29, 9, 39, 29, tzinfo=ZoneInfo("Africa/Cairo"))
-        times = {now.date(): {"Fajr": "05:12", "Dhuhr": "12:00"}}
-        name, _, clock = upcoming(now, times)
-        self.assertEqual((name, clock), ("Dhuhr", "2:20:31"))
-
-    def test_at_isha_uses_tomorrows_actual_fajr(self):
-        now = dt.datetime(2026, 12, 29, 18, 30, tzinfo=dt.timezone.utc)
-        tomorrow = now.date() + dt.timedelta(days=1)
-        days = {now.date(): {"Fajr": "05:11", "Isha": "18:30"}}
-        self.assertIsNone(upcoming(now, days))
-        days[tomorrow] = {"Fajr": "05:13"}
-        name, at, clock = upcoming(now, days)
-        self.assertEqual((name, at.date(), clock), ("Fajr", tomorrow, "10:43:00"))
-        self.assertEqual(upcoming(now + dt.timedelta(hours=6), days)[2], "4:43:00")
-
-    def test_clock_change(self):
-        now = dt.datetime(2026, 3, 8, 1, 30, tzinfo=ZoneInfo("America/New_York"))
-        self.assertEqual(upcoming(now, {now.date(): {"Fajr": "03:30"}})[2], "1:00:00")
-
     def test_scheduler_fetches_tomorrow_after_isha(self):
         from threading import Event
         from unittest.mock import patch

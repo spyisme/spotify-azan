@@ -15,3 +15,4 @@ spotify-azan-linux*.tar.gz
 /build/
 /dist/
 /SpotifyAzan.spec
+/windows/target/
