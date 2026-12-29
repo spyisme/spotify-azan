@@ -13,15 +13,16 @@
 
 Spotify pauses **1 minute before prayer** and resumes **5 minutes after** only if the app confirms the same device and audio output.
 
-### Get started
+## Windows
 
 - **Free** · Choose **Local** to control Spotify on this PC. Set your location and press **Start**.
 - **Premium** · Choose **Connected** to control Spotify across devices. Follow the sign-in and pairing steps.
 
 Close the window to keep Spotify Azan running in the tray. Change modes or timing in **Settings**.
 
-<details>
-<summary><strong>Ubuntu setup · Premium</strong></summary>
+## Ubuntu · Server mode (Premium only)
+
+Run Spotify Azan on an always-on server to control Spotify on your phone, computer or other Connect devices. The Windows app can stay closed.
 
 1. Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard). Select **Web API**, add `http://127.0.0.1:8888/callback` as the redirect URI and copy the **Client ID**.
 2. Install [Go 1.25+](https://go.dev/doc/install), then run these commands.
@@ -42,6 +43,13 @@ sudo nano /opt/spotify-azan/config.env
 sudo systemctl restart spotify-azan
 ```
 
-</details>
+## How it works
+
+The Windows app (Rust) and Ubuntu service (Python) fetch daily prayer times from AlAdhan using your city, country, time zone and calculation method. They cache the schedule locally and check it every three seconds by default.
+
+- **Windows Local** uses Windows media controls (GSMTC) to pause only the Spotify desktop session. Core Audio tracks the output carrying Spotify’s audio. A detected disconnect cancels automatic resume, even if you reconnect.
+- **Windows Connected and Ubuntu Server** use the Spotify Web API to pause and resume playback. A paired, read-only Go observer watches Spotify Connect for changes to the active device and audio output during the pause.
+
+**Spotify stays paused** if the app can’t verify the original device and output. It only resumes playback it paused itself.
 
 ![README views](https://visitor-badge.laobi.icu/badge?page_id=spyisme.spotify-azan&left_text=views)
