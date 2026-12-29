@@ -5,8 +5,9 @@ Spotify pauses **1 minute before prayer** and can resume **5 minutes after**. If
 [**Download SpotifyAzan.exe**](https://github.com/spyisme/spotify-azan/releases/latest/download/SpotifyAzan.exe) · Windows 10/11 x64
 
 <p align="center">
-  <img src="docs/screenshots/home.png" width="43%" alt="Next prayer and countdown">
-  <img src="docs/screenshots/settings.png" width="43%" alt="Location, prayer timing and account settings">
+  <img src="docs/screenshots/modes.png" width="32%" alt="Choose Local or Connected mode">
+  <img src="docs/screenshots/home.png" width="32%" alt="Next prayer and countdown">
+  <img src="docs/screenshots/settings.png" width="32%" alt="Location, prayer timing and account settings">
 </p>
 
 | Choose a mode | Where it plays | Setup |
