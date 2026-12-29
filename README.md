@@ -15,14 +15,14 @@ Spotify pauses **1 minute before prayer** and resumes **5 minutes after** only i
 
 ## Windows
 
-- **Free** · Choose **Local** to control Spotify on this PC. Set your location and press **Start**.
-- **Premium** · Choose **Connected** to control Spotify across devices. Follow the sign-in and pairing steps.
+- **Free · Local** works only on the Windows PC running Spotify Azan. Set your location and press **Start**.
+- **Premium · Connected** works across all Spotify Connect devices signed in to the same Spotify account. Follow the sign-in and pairing steps.
 
 Close the window to keep Spotify Azan running in the tray. Change modes or timing in **Settings**.
 
 ## Ubuntu · Server mode (Premium only)
 
-Run Spotify Azan on an always-on server to control Spotify on your phone, computer or other Connect devices. The Windows app can stay closed.
+Run Spotify Azan on an always-on server to control playback across all Spotify Connect devices on the same account. The Windows app can stay closed.
 
 1. Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard). Select **Web API**, add `http://127.0.0.1:8888/callback` as the redirect URI and copy the **Client ID**.
 2. Install [Go 1.25+](https://go.dev/doc/install), then run these commands.
