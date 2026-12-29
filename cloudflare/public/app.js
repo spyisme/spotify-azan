@@ -1,0 +1,171 @@
+const $ = id => document.getElementById(id);
+let state, zones;
+const fields = ["client","country","city","zone","method","before","after","enabled","resume"];
+
+function message(text) {
+  $("message").textContent = text;
+  if (text) window.scrollTo(0,0);
+}
+async function api(path,data) {
+  const options = data ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)} : {};
+  const response = await fetch("/api/"+path,options);
+  const result = await response.json();
+  if (response.status===401) {
+    $("login").hidden=false;
+    $("dashboard").hidden=$("logout").hidden=true;
+    state=null;
+    if (path==="status") return null;
+  }
+  if (!response.ok) throw Error(result.error || "Request failed.");
+  return result;
+}
+
+function task(fn) {
+  return async event=>{
+    event?.preventDefault();
+    const control = event?.submitter || event?.currentTarget;
+    if (control) control.disabled=true;
+    message("");
+    try {await fn();}
+    catch (error) {message(error.message);}
+    finally {if(control) control.disabled=false;}
+  };
+}
+
+function tab(name) {
+  for(const button of document.querySelectorAll("[data-tab]")) {
+    const active = button.dataset.tab===name;
+    button.setAttribute("aria-current",String(active));
+    $(button.dataset.tab).hidden = !active;
+  }
+  window.scrollTo(0,0);
+}
+function chooseZone() {
+  const list=zones[$("country").value];
+  $("zone").replaceChildren(...list.map(z=>new Option(z,z)));
+  if(list.length>1) $("zone").selectedIndex=-1;
+}
+function controls() {
+  const linked = state.connected && $("client").value===state.settings.client;
+  $("enabled").disabled=!linked;
+  if(!linked) $("enabled").checked=false;
+  $("hint").hidden=linked;
+  $("save").textContent=linked ? "Save settings" : "Save and connect Spotify";
+  $("guide").hidden=linked;
+}
+function fill() {
+  const s=state.settings;
+  $("country").replaceChildren(...Object.keys(zones).map(c=>new Option(c,c)));
+  $("country").value=s.country;
+  chooseZone();
+  for(const id of fields) {
+    const el=$(id);
+    if(el.type==="checkbox") el.checked=s[id];
+    else el.value=s[id];
+  }
+  $("redirect").value=location.origin+"/callback";
+  $("disconnect").hidden=!state.connected;
+  $("account").textContent=state.connected?"Spotify connected":"Connect Spotify";
+  controls();
+}
+
+function format(time,options) {
+  return new Date(time).toLocaleString(undefined,{timeZone:state.settings.zone,...options});
+}
+function countdown() {
+  if (!state || $("home").hidden) return;
+  const now=Date.now();
+  const next=state.times.find(t=>t.at>now);
+  $("prayer").textContent=next?.name || (state.connected?"No upcoming times":"Set up Spotify");
+  if(!next) {
+    $("clock").textContent="";
+    $("when").textContent="Open Settings to load prayer times.";
+    return;
+  }
+  const seconds=Math.ceil((next.at-now)/1000);
+  const pad=n=>String(n).padStart(2,"0");
+  $("clock").textContent="in "+Math.floor(seconds/3600)+":"+pad(Math.floor(seconds/60)%60)+":"+pad(seconds%60);
+  $("when").textContent=format(next.at,{weekday:"long",hour:"numeric",minute:"2-digit"});
+}
+
+function render() {
+  const s=state.settings;
+  $("place").textContent=s.country+" / "+s.city;
+  $("status").textContent=!state.connected?"Spotify disconnected":!s.enabled?"Scheduling off":
+    state.pending?"Paused until "+format(state.pending,{hour:"numeric",minute:"2-digit"}):"Scheduling on";
+  $("policy").textContent=s.resume?"Same-device resume on. Headphone changes are invisible to Spotify’s Web API.":"Manual resume · Spotify stays paused until you press play.";
+  $("last").textContent=state.lastTick?"Last schedule check · "+format(state.lastTick,{dateStyle:"medium",timeStyle:"short"}):
+    s.enabled?"Waiting for the first scheduled check.":"";
+  $("events").replaceChildren(...state.logs.map(entry=>{
+    const li=document.createElement("li"), time=document.createElement("time");
+    time.textContent=format(entry.time,{dateStyle:"medium",timeStyle:"medium"});
+    li.append(time,entry.message);
+    return li;
+  }));
+  if(!state.logs.length) $("events").textContent="No activity yet.";
+  countdown();
+}
+async function refresh() {
+  const data=await api("status");
+  if(!data) return;
+  state=data;
+  render();
+}
+async function init() {
+  await refresh();
+  if(!state) return;
+  zones ??= await api("zones");
+  $("dashboard").hidden=$("logout").hidden=false;
+  $("login").hidden=true;
+  fill();
+  const callback=new URLSearchParams(location.search).get("spotify");
+  tab(!state.connected || callback?"settings":"home");
+  if(callback) {
+    history.replaceState(null,"","/");
+    message(callback==="connected"?"Spotify connected. Enable scheduling below and save.":"Could not connect Spotify. Check the Client ID and redirect URI.");
+  }
+}
+$("login").onsubmit=task(async()=>{
+  await api("login",{key:$("key").value});
+  $("key").value="";
+  await init();
+});
+$("logout").onclick=task(async()=>{await api("logout",{});location.replace("/");});
+$("country").onchange=()=>{chooseZone();$("city").value="";};
+$("client").oninput=controls;
+$("copy").onclick=task(async()=>{
+  await navigator.clipboard.writeText($("redirect").value);
+  $("copy").textContent="Copied";
+  setTimeout(()=>$("copy").textContent="Copy",1500);
+});
+$("settings").onsubmit=task(async()=>{
+  const draft={};
+  for(const id of fields) {
+    const el=$(id);
+    draft[id]=el.type==="checkbox"?el.checked:el.type==="number"?el.valueAsNumber:el.value.trim();
+  }
+  if(state.connected && draft.client!==state.settings.client && !confirm("Changing the Client ID disconnects your Spotify account. Continue?")) return;
+  state=await api("save",draft);
+  fill();
+  if(!state.connected) {
+    const {url}=await api("connect",{});
+    location.assign(url);
+    return;
+  }
+  tab("home");render();
+});
+$("disconnect").onclick=task(async()=>{
+  if(!confirm("Stop scheduling and remove Spotify authorization?")) return;
+  state=await api("disconnect",{});
+  fill();render();
+});
+$("setup").onclick=()=>tab("settings");
+$("refresh").onclick=task(refresh);
+for(const button of document.querySelectorAll("[data-tab]")) button.onclick=()=>{
+  message("");tab(button.dataset.tab);render();
+};
+setInterval(countdown,1000);
+setInterval(()=>{
+  if(state && !document.hidden && $("settings").hidden) refresh().catch(()=>message("Could not update the dashboard."));
+},60000);
+task(init)();

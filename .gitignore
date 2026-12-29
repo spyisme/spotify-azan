@@ -16,3 +16,8 @@ spotify-azan-linux*.tar.gz
 /dist/
 /SpotifyAzan.spec
 /windows/target/
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+node_modules/

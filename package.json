@@ -1,0 +1,13 @@
+{
+  "name": "spotify-azan",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev --test-scheduled",
+    "test": "node --test cloudflare/*.test.js"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  }
+}

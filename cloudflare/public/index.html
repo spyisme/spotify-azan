@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0d1a1e">
+<title>Spotify Azan</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<main>
+<header><span class="moon" aria-hidden="true"></span><strong>Spotify Azan</strong><button id="logout" class="plain" hidden>Sign out</button></header>
+<p id="message" role="status"></p>
+<form id="login" class="panel" hidden>
+  <small>Private dashboard</small>
+  <h1>Welcome back</h1>
+  <p>Use the owner key you set when deploying this Worker.</p>
+  <label>Owner key<input type="password" id="key" autocomplete="current-password" required></label>
+  <button class="primary">Sign in</button>
+</form>
+<section id="dashboard" hidden>
+<nav aria-label="Dashboard"><button data-tab="home">Home</button><button data-tab="settings">Settings</button><button data-tab="logs">Activity</button></nav>
+<section id="home">
+  <div class="sky">
+    <p id="place"></p><small>Next prayer</small>
+    <h1 id="prayer"></h1><div id="clock"></div><p id="when"></p>
+    <svg viewBox="0 0 480 90" aria-hidden="true"><path fill="#215451" d="M0 38Q60 68 144 53T366 42T480 30V90H0Z"/><path fill="#132e32" d="M0 78Q122 35 250 66T480 57V90H0Z"/><path fill="#0d1a1e" d="M0 72L54 80V40H51L57 28L63 40H60V70H72Q69 54 91 45Q95 43 96 38Q97 43 101 45Q123 54 120 70H133V32H130L136 17L142 32H139V78Q250 87 328 68T480 76V90H0Z"/></svg>
+  </div>
+  <section class="panel summary"><strong id="status"></strong><p id="policy"></p><p id="last"></p><button id="setup">Open settings</button></section>
+</section>
+<form id="settings" hidden>
+  <section class="panel">
+    <small>01 · Spotify Premium</small><h2 id="account">Connect Spotify</h2>
+    <div id="guide">
+      <p>Create an app in the <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify Developer Dashboard ↗</a>. Select Web API and add this exact redirect URI.</p>
+      <div class="copy"><input id="redirect" aria-label="Redirect URI" readonly><button type="button" id="copy">Copy</button></div>
+    </div>
+    <label>Client ID<input id="client" required maxlength="32" pattern="[a-zA-Z0-9]{32}" placeholder="Paste your Spotify Client ID" autocomplete="off"></label>
+    <button type="button" id="disconnect" hidden>Disconnect Spotify</button>
+  </section>
+  <section class="panel">
+    <small>02 · Prayer times</small><h2>Your location</h2>
+    <div class="grid"><label>Country<select id="country"></select></label><label>City<input id="city" required maxlength="100"></label></div>
+    <label>Time zone<select id="zone" required></select></label>
+    <label>Calculation method <a href="https://aladhan.com/calculation-methods" target="_blank" rel="noopener">AlAdhan method ID ↗</a><input type="number" id="method" min="0" max="99" required></label>
+    <div class="grid"><label>Minutes before<input type="number" id="before" min="0" max="99" required></label><label>Minutes after<input type="number" id="after" min="0" max="99" required></label></div>
+  </section>
+  <section class="panel">
+    <small>03 · Playback</small><h2>Prayer break</h2>
+    <label class="choice"><input type="checkbox" id="enabled">Enable scheduling</label>
+    <p id="hint">Connect Spotify first, then enable scheduling.</p>
+    <label class="choice"><input type="checkbox" id="resume">Auto-resume on the same Spotify device</label>
+    <p class="warning">Cloudflare cannot detect unplugged headphones or a Bluetooth disconnect. Music could resume on speakers. Leave this off to resume manually.</p>
+    <button class="primary" id="save">Save and connect Spotify</button>
+  </section>
+</form>
+<section id="logs" class="panel" hidden><small>Activity</small><h2>Recent checks and changes</h2><p>Last 50 events in your selected time zone.</p><ol id="events"></ol><button id="refresh">Refresh</button></section>
+</section>
+</main>
+</body>
+</html>

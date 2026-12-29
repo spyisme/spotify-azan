@@ -11,7 +11,7 @@
   <img src="docs/screenshots/settings.png" width="29.6%" alt="Location, prayer timing and account settings">
 </p>
 
-Spotify pauses **1 minute before prayer** and resumes **5 minutes after** only if the app confirms the same device and audio output.
+Spotify pauses **1 minute before prayer** by default. Windows and Ubuntu can resume **5 minutes after** if the device and audio output stay the same.
 
 ## Windows
 
@@ -19,6 +19,16 @@ Spotify pauses **1 minute before prayer** and resumes **5 minutes after** only i
 - **Premium · Connected** works across all Spotify Connect devices signed in to the same Spotify account. Follow the sign-in and pairing steps.
 
 Close the window to keep Spotify Azan running in the tray. Change modes or timing in **Settings**.
+
+## Cloudflare · Serverless (Premium only)
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/spyisme/spotify-azan)
+
+1. Deploy to your Cloudflare account. Set `ADMIN_KEY` to a random password of at least 24 characters and save it.
+2. Open your Worker URL and sign in with that key. Follow **Settings** to connect Spotify and choose your location.
+3. Turn on **Enable scheduling** and save. Check **Activity** for recent events.
+
+**Manual resume is the default.** Optional auto-resume checks the Spotify device once a minute. It cannot detect unplugged headphones, so music could resume on speakers. [Setup and limitations](cloudflare/README.md)
 
 ## Ubuntu · Server mode (Premium only)
 
@@ -47,7 +57,7 @@ sudo systemctl restart spotify-azan
 
 ### Prayer scheduling
 
-The [Windows app](windows/src/schedule.rs) (Rust) and [Ubuntu service](app/azan.py) (Python) fetch daily prayer times from AlAdhan using your city, country, time zone and calculation method. They cache the times locally, apply your before and after offsets, and check the schedule every three seconds by default.
+All versions cache daily prayer times from AlAdhan using your city, country, time zone and calculation method. The [Windows app](windows/src/schedule.rs) and [Ubuntu service](app/azan.py) check the schedule every three seconds by default. The [Cloudflare Worker](cloudflare/schedule.js) runs once a minute and stores settings, prayer times and activity in D1.
 
 ### Free · Windows Local
 
@@ -61,7 +71,7 @@ Spotify Azan signs in using OAuth 2.0 with PKCE. It reads the active playback de
 
 The playback device can stay the same while its audio output changes. For example, your phone can switch from earbuds to its speaker. A paired, read-only [Go observer](connect/main.go) watches Spotify Connect updates and compares the active device ID and its `AudioOutputDeviceInfo` with the original values. It requests a fresh snapshot before resume.
 
-### When does Spotify resume?
+### When do Windows and Ubuntu resume?
 
 Only if Spotify Azan paused active playback, Spotify is still paused, and the original device and output remain verified. A detected change, lost connection or app restart cancels automatic resume. The app also skips resume if it misses the 30-second window after the scheduled restart time.
 
