@@ -26,6 +26,7 @@ A missing check, playback change, failed verification, settings change or missed
 
 - **Home** shows the next prayer, selected time zone's local prayer time and last schedule check.
 - **Settings** controls location, timing, scheduling and optional resume. Disconnecting Spotify removes the stored grant. Signing out of the dashboard leaves scheduling running.
+- **Settings → Test playback** lets you check the current player, pause it, or run a five-second pause and resume. **Test resume** only works within two minutes of **Test pause**. Both resume tests require the same Spotify device and work independently of scheduled auto-resume. Keep headphones connected throughout the test.
 - **Activity** lists the latest 50 events. The Worker never stores device names or tokens in this log.
 
 The Worker stores settings, cached prayer times, pending playback state and the encrypted Spotify grant in D1. Changing the owner key invalidates dashboard sessions and the stored grant. Disconnect and reconnect Spotify with the new key. City, country, time zone and calculation method are sent to AlAdhan for prayer times.

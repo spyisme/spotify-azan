@@ -1,6 +1,7 @@
 import zones from "../windows/zones.json" with {type:"json"};
-import {defaults, refreshDays, tick, log, cancel} from "./schedule.js";
+import {defaults, refreshDays, tick, log, cancel, activeDevice} from "./schedule.js";
 import {begin, complete, random, bytes, encode, spotify, SpotifyError} from "./spotify.js";
+import {playbackTest} from "./playback-test.js";
 
 const reply = (value,status=200,headers={}) => Response.json(value,{status,headers:{
   "Cache-Control":"no-store","Referrer-Policy":"no-referrer",...headers
@@ -85,11 +86,46 @@ async function handle(req,env) {
   if (post && path==="/api/logout") return reply({ok:true},200,cookieHeader(""));
   if (req.method==="GET" && path==="/api/status") return reply(view(await read(env.DB)));
   if (req.method==="GET" && path==="/api/zones") return reply(zones);
+  if (post && path==="/api/test") {
+    const {action} = await req.json();
+    if (!["pause","resume","cycle"].includes(action)) return fail("Unknown test.");
+    return exclusive(env.DB,async (state,commit)=>{
+      if (!state.credentials) return fail("Connect Spotify first.");
+      try {
+        const result = await playbackTest(state,action,spotify(state,env.ADMIN_KEY,commit),commit);
+        log(state,"Playback test · "+result);
+        return reply({result});
+      } catch (e) {
+        const message = e instanceof SpotifyError ? e.message : "Test failed. Check Spotify before trying again.";
+        log(state,"Playback test · "+message);
+        return fail(message,502);
+      }
+    });
+  }
+  if (post && path==="/api/check") {
+    return exclusive(env.DB,async (state,commit)=>{
+      if (!state.credentials) return fail("Connect Spotify first.");
+      try {
+        const player = await spotify(state,env.ADMIN_KEY,commit).player();
+        const result = !player ? "Spotify connected. No active playback session." :
+          !activeDevice(player) ? "Spotify connected. No controllable device." :
+          player.is_playing ? "Spotify is playing on an active device." :
+          "Spotify is paused on an active device.";
+        log(state,result);
+        return reply({result});
+      } catch (e) {
+        const message = e instanceof SpotifyError ? e.message : "Spotify check failed. Try again.";
+        log(state,message);
+        return fail(message,502);
+      }
+    });
+  }
   if (req.method==="GET" && path==="/callback") {
     return exclusive(env.DB,async state=>{
       let status = "connected";
       try {
         await complete(state,url,session,env.ADMIN_KEY);
+        state.testPause = null;
         cancel(state,"Spotify reconnected");
         state.settings.enabled = false;
         log(state,"Spotify connected. Enable scheduling when ready.");
@@ -107,6 +143,7 @@ async function handle(req,env) {
     if (path==="/api/disconnect") {
       cancel(state,"Spotify disconnected");
       state.credentials = state.auth = null;
+      state.testPause = null;
       state.settings.enabled = false;
       log(state,"Disconnected Spotify and removed the saved authorization.");
     } else if (path==="/api/connect") {
@@ -126,6 +163,7 @@ async function handle(req,env) {
       if (prev.client!==next.client) state.credentials = state.auth = null;
       if (!state.credentials) next.enabled = false;
       cancel(state,"Settings changed");
+      state.testPause = null;
       state.settings = next;
       log(state,next.enabled ? "Settings saved. Scheduling enabled." : "Settings saved. Scheduling off.");
     }

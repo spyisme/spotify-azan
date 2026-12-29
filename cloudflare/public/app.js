@@ -65,6 +65,7 @@ function fill() {
   }
   $("redirect").value=location.origin+"/callback";
   $("disconnect").hidden=!state.connected;
+  $("tests").hidden=!state.connected;
   $("account").textContent=state.connected?"Spotify connected":"Connect Spotify";
   controls();
 }
@@ -154,6 +155,23 @@ $("settings").onsubmit=task(async()=>{
   }
   tab("home");render();
 });
+for(const button of document.querySelectorAll("#tests button")) {
+  button.onclick=async()=>{
+    const action=button.dataset.test;
+    const buttons=document.querySelectorAll("#tests button");
+    buttons.forEach(el=>el.disabled=true);
+    $("testResult").textContent=action==="cycle"?"Testing a five-second pause…":"Checking Spotify…";
+    try {
+      const {result}=action ? await api("test",{action}) : await api("check",{});
+      $("testResult").textContent=result;
+      await refresh();
+    } catch(error) {
+      $("testResult").textContent=error.message;
+    } finally {
+      buttons.forEach(el=>el.disabled=false);
+    }
+  };
+}
 $("disconnect").onclick=task(async()=>{
   if(!confirm("Stop scheduling and remove Spotify authorization?")) return;
   state=await api("disconnect",{});

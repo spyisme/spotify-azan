@@ -35,6 +35,7 @@ function setup(t) {
 test("dashboard requires the owner key and rejects cross-origin updates",async t=>{
   const {call,env}=setup(t);
   assert.equal((await call("/api/status")).status,401);
+  assert.equal((await call("/api/check",{})).status,401);
   assert.equal((await call("/api/login",{key:"wrong"})).status,401);
   const ok=await call("/api/login",{key:env.ADMIN_KEY});
   assert.match(ok.headers.get("set-cookie"),/HttpOnly; SameSite=Lax; Path=\/; Max-Age=604800; Secure/);
@@ -65,6 +66,7 @@ test("one-owner setup, callback, schedule check and disconnect",async t=>{
       return Response.json({access_token:"mock_access",refresh_token:"mock_refresh",expires_in:3600});
     }
     assert.equal(url,"https://api.spotify.com/v1/me/player");
+    assert.equal(options.method,"GET");
     assert.equal(options.headers.Authorization,"Bearer mock_access");
     reads++;
     return new Response(null,{status:204});
@@ -80,6 +82,9 @@ test("one-owner setup, callback, schedule check and disconnect",async t=>{
   assert.equal(query.get("client_id"),client);
   const callback="/callback?code=mock&state="+query.get("state");
   assert.equal((await call(callback)).headers.get("location"),"/?spotify=connected");
+  assert.match((await (await call("/api/check",{})).json()).result,/No active playback/);
+  assert.equal(reads,1);
+  assert.equal((await (await call("/api/status")).json()).settings.enabled,false);
   assert.equal((await call(callback)).headers.get("location"),"/?spotify=failed");
   const enabled=await (await call("/api/save",settings)).json();
   assert.ok(enabled.settings.enabled && enabled.connected);
@@ -92,7 +97,7 @@ test("one-owner setup, callback, schedule check and disconnect",async t=>{
   const event={scheduledTime:now,noRetry(){}};
   await worker.scheduled(event,env);
   await worker.scheduled(event,env);
-  assert.equal(reads,1);
+  assert.equal(reads,2);
   const disconnected=await (await call("/api/disconnect",{})).json();
   assert.ok(!disconnected.connected && !disconnected.settings.enabled);
   assert.equal(JSON.parse(sql.prepare("SELECT data FROM app").get().data).credentials,null);

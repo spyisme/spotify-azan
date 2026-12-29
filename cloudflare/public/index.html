@@ -39,6 +39,17 @@
     <label>Client ID<input id="client" required maxlength="32" pattern="[a-zA-Z0-9]{32}" placeholder="Paste your Spotify Client ID" autocomplete="off"></label>
     <button type="button" id="disconnect" hidden>Disconnect Spotify</button>
   </section>
+  <section id="tests" class="panel" hidden>
+    <small>Live controls</small><h2>Test playback</h2>
+    <p>Start Spotify first. Test resume works for two minutes after a test pause, on the same device only. Headphone changes can’t be detected.</p>
+    <div class="grid">
+      <button type="button" data-test="pause">Test pause</button>
+      <button type="button" data-test="resume">Test resume</button>
+    </div>
+    <button type="button" class="primary" data-test="cycle">Pause for 5 seconds, then resume</button>
+    <button type="button" class="plain" id="check">Check playback</button>
+    <p id="testResult" role="status"></p>
+  </section>
   <section class="panel">
     <small>02 · Prayer times</small><h2>Your location</h2>
     <div class="grid"><label>Country<select id="country"></select></label><label>City<input id="city" required maxlength="100"></label></div>
