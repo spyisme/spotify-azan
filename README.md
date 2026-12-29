@@ -2,17 +2,21 @@
 
 Automatically pause Spotify **1 minute before prayer** and resume **5 minutes after**. If Spotify reports that your headphones disconnected, your device changed, or the output is unknown, playback stays paused.
 
-You need **Spotify Premium** and one computer that stays on. Choose Windows or Ubuntu.
+<p align="center">
+  <img src="docs/screenshots/home.png" width="43%" alt="Next prayer and countdown">
+  <img src="docs/screenshots/settings.png" width="43%" alt="Location, prayer timing and account settings">
+</p>
+
+| Mode | Where it works | Setup |
+| --- | --- | --- |
+| Premium · Connected | Windows and Ubuntu, across Spotify Connect devices | Client ID, sign-in and pairing |
+| Free · Local | Windows desktop app only | In testing, not in v1.1 |
 
 ## Windows
 
 [**Download SpotifyAzan.exe**](https://github.com/spyisme/spotify-azan/releases/latest/download/SpotifyAzan.exe) · Windows 10/11 x64
 
-1. Choose your country and city.
-2. Follow the app’s guide to create your Spotify app and copy the Client ID.
-3. Sign in, then pair the same Spotify account.
-
-The countdown starts automatically. Close the window to keep it running in the tray. Use **Settings** to change your location, pause times or account.
+Choose your location and follow the Spotify prompts. Close the window to keep the app running in the tray.
 
 ## Ubuntu
 
