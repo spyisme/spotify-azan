@@ -12,3 +12,6 @@ azan-connect.exe
 connect.json
 .connect-*
 spotify-azan-linux*.tar.gz
+/build/
+/dist/
+/SpotifyAzan.spec

@@ -5,7 +5,7 @@ app=/opt/spotify-azan
 user=spotifyazan
 if [[ $EUID != 0 ]]; then echo "Run sudo bash setup.sh"; exit 1; fi
 if [[ ! -x ./azan-connect ]]; then
-    command -v go >/dev/null || { echo "Use the Linux bundle or install Go 1.25+ first"; exit 1; }
+    command -v go >/dev/null || { echo "Install Go 1.25+ first"; exit 1; }
     CGO_ENABLED=0 go build -trimpath -o azan-connect .
 fi
 if ! getent passwd "$user" >/dev/null; then

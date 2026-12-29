@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 HERE = Path(__file__).resolve().parent
+HELPER_FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 HELPER = HERE / ('azan-connect.exe' if os.name == 'nt' else 'azan-connect')
 LOG = logging.getLogger('spotify-azan')
 SESSION = requests.Session()
@@ -57,7 +58,6 @@ if 'AZAN_STATE_DIR' not in os.environ and not TOKEN_FILE.exists() and (HERE / 't
 CONNECT_FILE = ROOT / 'connect.json'
 STATE_FILE = ROOT / 'state.json'
 CACHE_FILE = ROOT / 'prayers.json'
-ALERT_FILE = ROOT / 'auth-alerts.json'
 WARN_DAYS = int(os.getenv('AUTH_WARN_DAYS', '7'))
 REDIRECT = 'http://127.0.0.1:8888/callback'
 CITY = os.getenv('CITY', 'Cairo')
@@ -104,26 +104,16 @@ def client_id():
     return value
 
 
-def auth_notice(kind, event, message):
-    """Rate limit each warning across retries and service restarts."""
-    if not os.getenv('WHATSAPP_TO', '').strip() or not os.getenv('WHATSAPP_API_KEY', '').strip():
-        return
-    alerts = load(ALERT_FILE, {})
-    last = alerts.get(kind, {})
-    now = time.time()
-    if last.get('event') == event and now < last['retry_at']:
-        return
-    sent = send_whatsapp_message('Spotify Azan - ' + message)
-    alerts[kind] = {'event': event, 'retry_at': now + (86400 if sent else 900)}
-    atomic_json(ALERT_FILE, alerts)
+def auth_notice(message):
+    LOG.warning(message)
 
 
 def web_login_required():
-    auth_notice('web', 'rejected', 'Web API login expired or was revoked. Run azan.py auth to restore playback control.')
+    auth_notice('Web API login expired or was revoked. Sign in again to restore playback control.')
 
 
 def connect_login_required():
-    auth_notice('connect', 'rejected', 'Connect pairing is missing or was rejected. Run azan.py pair. Automatic resume is disabled.')
+    auth_notice('Connect pairing is missing or was rejected. Pair Spotify again. Automatic resume is disabled.')
 
 
 rejected_refresh = None
@@ -203,7 +193,7 @@ def spotify(method, path, *, before_send=None):
             ) from exc
 
 
-def auth():
+def auth(open_url=None):
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
     state = secrets.token_urlsafe(24)
@@ -225,15 +215,17 @@ def auth():
             self.send_response(200)
             self.send_header('Content-Type', 'text/plain; charset=utf-8')
             self.end_headers()
-            self.wfile.write(b'Authorization received. Return to your terminal.')
+            self.wfile.write(b'Authorization received. Return to Spotify Azan.')
         def log_message(self, *_):
             pass
 
-    print('Open this URL in a browser on the machine running auth:\n' + url, flush=True)
-    server = HTTPServer(('127.0.0.1', 8888), Callback)
-    server.timeout = 180
-    server.handle_request()
-    server.server_close()
+    with HTTPServer(('127.0.0.1', 8888), Callback) as server:
+        server.timeout = 180
+        if open_url:
+            open_url(url)
+        else:
+            print('Open this URL in a browser on the machine running auth:\n' + url, flush=True)
+        server.handle_request()
     if not result.get('code'):
         raise RuntimeError('Authorization failed or timed out: ' + str(result.get('error')))
     tokens = token_request({'grant_type': 'authorization_code', 'code': result['code'],
@@ -291,7 +283,7 @@ class Observer:
         if start:
             self.close()
             self.process = subprocess.Popen(
-                [HELPER, 'watch', CONNECT_FILE], stdin=subprocess.PIPE,
+                [HELPER, 'watch', CONNECT_FILE], creationflags=HELPER_FLAGS, stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE, text=True, encoding='utf-8')
         proc = self.process
         if not proc or proc.poll() is not None:
@@ -404,39 +396,12 @@ def check_output():
     print(json.dumps(output['output'], indent=2) if output else 'Output unverified. Automatic resume disabled.')
 
 
-def send_whatsapp_message(message):
-    recipient = os.environ.get('WHATSAPP_TO', '').strip()
-    password = os.environ.get('WHATSAPP_PASSWORD', '')
-
-    api_key = os.environ.get('WHATSAPP_API_KEY', '').strip()
-    if not recipient or not api_key:
-        return True
-    try:
-        response = SESSION.post(
-            os.environ.get('WHATSAPP_API_URL', 'https://whatsapp.spysnet.com/sendText'),
-            headers={
-                'accept-language': 'en-US,en;q=0.9',
-                'content-type': 'application/json',
-                'x-api-key': api_key,
-            },
-            json={'to': recipient, 'content': message, 'passcode': password},
-            timeout=15,
-        )
-        response.raise_for_status()
-        return True
-    except requests.RequestException:
-        LOG.exception('WhatsApp notification failed')
-        return False
-
-
 def test_pause():
     paused, output = pause_if_playing()
     if paused:
-        send_whatsapp_message('Spotify paused for azan "Test"')
         LOG.info('Checking the output again in 5 seconds')
         time.sleep(5)
-        if resume_if_unchanged(output, dt.datetime.now(TZ) + dt.timedelta(seconds=30)):
-            send_whatsapp_message('Spotify resumed')
+        resume_if_unchanged(output, dt.datetime.now(TZ) + dt.timedelta(seconds=30))
 
 
 def tick(now, timings, outputs):
@@ -444,16 +409,12 @@ def tick(now, timings, outputs):
     state = load(STATE_FILE, {})
     completed = set(state.get('completed', []))
     paused = set(state.get('paused', []))
-    notified = set(state.get('notified', []))
-    retry_at = state.get('retry_at', {})
 
     def save():
         cutoff = (day - dt.timedelta(days=1)).isoformat()
         atomic_json(STATE_FILE, {
             'completed': sorted(k for k in completed if k[:10] >= cutoff),
             'paused': sorted(k for k in paused if k[:10] >= cutoff),
-            'notified': sorted(k for k in notified if k[:10] >= cutoff),
-            'retry_at': {k: v for k, v in retry_at.items() if k[:10] >= cutoff},
         })
 
     for name, clock in timings.items():
@@ -463,15 +424,6 @@ def tick(now, timings, outputs):
         resume_at = scheduled + dt.timedelta(minutes=AFTER)
         if now < pause_at or key in completed:
             continue
-
-        # This alert has its own delivery state, independent of Spotify.
-        if scheduled <= now < resume_at and key not in notified and now.timestamp() >= retry_at.get(key, 0):
-            if send_whatsapp_message(f'Azan time for {name} ({clock} {TZ})'):
-                notified.add(key)
-                retry_at.pop(key, None)
-            else:
-                retry_at[key] = now.timestamp() + 30
-            save()
 
         if now < resume_at:
             try:
@@ -484,7 +436,6 @@ def tick(now, timings, outputs):
                 paused.add(key)
                 outputs[key] = output
                 save()
-                send_whatsapp_message(f'Spotify paused for azan "{name}"')
             continue
 
         # Consume the pause before attempting play. Never retry a missed resume.
@@ -492,17 +443,16 @@ def tick(now, timings, outputs):
         paused.discard(key)
         output = outputs.pop(key, None)
         completed.add(key)
-        retry_at.pop(key, None)
         save()
-        if did_pause and resume_if_unchanged(output, resume_at + dt.timedelta(seconds=30)):
-            send_whatsapp_message('Spotify resumed')
+        if did_pause:
+            resume_if_unchanged(output, resume_at + dt.timedelta(seconds=30))
 
 
 def check_logins(today):
     # A Connect credential has no published lifetime. Check it without
     # registering a player or issuing playback commands.
     try:
-        result = subprocess.run([HELPER, 'check', CONNECT_FILE], timeout=max(30, TIMEOUT))
+        result = subprocess.run([HELPER, 'check', CONNECT_FILE], creationflags=HELPER_FLAGS, timeout=max(30, TIMEOUT))
         if result.returncode == 3:
             connect_login_required()
         elif result.returncode:
@@ -514,17 +464,23 @@ def check_logins(today):
     if authorized:
         expiry = dt.date.fromisoformat(authorized) + dt.timedelta(days=180)
         if 0 <= (expiry - today).days <= WARN_DAYS:
-            auth_notice('web', str(expiry), f'Web API authorization may expire on {expiry}. Run azan.py auth before then.')
+            auth_notice(f'Web API authorization may expire on {expiry}. Sign in again before then.')
 
 
-def run():
+def run(stop=None, on_times=None):
     LOG.info('Scheduler started for %s (%s), %s minutes before to %s after', CITY, TZ, BEFORE, AFTER)
     outputs = {}
     next_check = 0
-    while True:
+    last_day = None
+    while stop is None or not stop.is_set():
         try:
             now = dt.datetime.now(TZ)
             timings = prayer_times(now.date())
+            if on_times and last_day != now.date():
+                on_times(timings)
+                last_day = now.date()
+            if stop and stop.is_set():
+                break
             tick(now, timings, outputs)
             if time.monotonic() >= next_check and not outputs:
                 # Keep network health checks away from the pause window.
@@ -535,7 +491,10 @@ def run():
                     check_logins(now.date())
         except Exception:
             LOG.exception('Scheduler iteration failed')
-        time.sleep(INTERVAL)
+        if stop is None:
+            time.sleep(INTERVAL)
+        else:
+            stop.wait(INTERVAL)
 
 
 def main():

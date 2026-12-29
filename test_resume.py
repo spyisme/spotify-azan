@@ -93,11 +93,9 @@ class LoginAlertsTest(unittest.TestCase):
         self.addCleanup(stack.close)
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        stack.enter_context(patch.multiple(azan, ALERT_FILE=Path(directory.name)/'alerts.json',
-                                         ROOT=Path(directory.name), WARN_DAYS=7, rejected_refresh=None))
-        stack.enter_context(patch.dict(azan.os.environ, {'WHATSAPP_TO':'test','WHATSAPP_API_KEY':'test',
-                                                      'WEB_AUTH_DATE':'2026-10-18'}))
-        self.send = stack.enter_context(patch.object(azan, 'send_whatsapp_message', return_value=True))
+        stack.enter_context(patch.multiple(azan, ROOT=Path(directory.name), WARN_DAYS=7, rejected_refresh=None))
+        stack.enter_context(patch.dict(azan.os.environ, {'WEB_AUTH_DATE':'2026-10-18'}))
+        self.notice = stack.enter_context(patch.object(azan, 'auth_notice'))
         self.check = stack.enter_context(patch.object(azan.subprocess, 'run'))
         self.check.return_value.returncode = 0
 
@@ -105,18 +103,18 @@ class LoginAlertsTest(unittest.TestCase):
         with patch.object(azan, 'access_token'), patch.object(azan, 'TOKEN_FILE', azan.ROOT/'mock.json'):
             azan.atomic_json(azan.TOKEN_FILE, {})
             azan.check_logins(dt.date(2027,4,8))
-            self.send.assert_not_called()
+            self.notice.assert_not_called()
             azan.check_logins(dt.date(2027,4,9))
-            azan.check_logins(dt.date(2027,4,9))
-            self.send.assert_called_once()
-            self.assertIn('2027-04-16', self.send.call_args.args[0])
+            self.notice.assert_called_once()
+            self.assertIn('2027-04-16', self.notice.call_args.args[0])
             self.check.return_value.returncode = 1
-            azan.check_logins(dt.date(2027,4,9))
-            self.send.assert_called_once()
+            azan.check_logins(dt.date(2027,4,8))
+            self.notice.assert_called_once()
             self.check.return_value.returncode = 3
-            azan.check_logins(dt.date(2027,4,9))
-            self.assertEqual(self.send.call_count, 2)
-            self.assertIn('pair', self.send.call_args.args[0])
+            azan.check_logins(dt.date(2027,4,8))
+            self.assertEqual(self.notice.call_count, 2)
+            self.assertIn('Pair', self.notice.call_args.args[0])
+
     def test_invalid_grant(self):
         with patch.object(azan.SESSION,'post') as post:
             post.return_value.status_code = 400
@@ -124,7 +122,7 @@ class LoginAlertsTest(unittest.TestCase):
             for _ in range(2):
                 with self.assertRaises(RuntimeError):
                     azan.token_request({'grant_type':'refresh_token','refresh_token':'test'})
-            self.send.assert_called_once()
+            self.notice.assert_called()
             post.assert_called_once()
 
     def test_rotation_preserves_date(self):
@@ -132,9 +130,36 @@ class LoginAlertsTest(unittest.TestCase):
             saved = azan.save_tokens({'refresh_token':'new'}, {'authorized_on':'2026-10-18'})
             self.assertEqual(saved['authorized_on'],'2026-10-18')
 
-    def test_delivery_retry(self):
-        self.send.return_value = False
-        for timestamp in (100,200,1000):
-            with patch.object(azan.time,'time',return_value=timestamp):
-                azan.connect_login_required()
-        self.assertEqual(self.send.call_count,2)
+class DesktopSchedulerTest(unittest.TestCase):
+    def test_browser_callback(self):
+        from threading import Thread
+        from urllib.parse import parse_qs, urlsplit
+        import requests
+
+        def browser(url):
+            query = parse_qs(urlsplit(url).query)
+            url = query['redirect_uri'][0]
+            params = {'code': 'test', 'state': query['state'][0]}
+            Thread(target=requests.get, args=(url,), kwargs={'params': params, 'timeout': 3}).start()
+
+        with (patch.object(azan, 'client_id', return_value='test'),
+              patch.object(azan, 'token_request', return_value={'refresh_token':'test'}) as request,
+              patch.object(azan, 'save_tokens') as save):
+            azan.auth(browser)
+            self.assertEqual(request.call_args.args[0]['code'], 'test')
+            save.assert_called_once()
+
+    def test_stop_before_playback(self):
+        from threading import Event
+        stop = Event()
+        timings = {'Fajr': '05:47'}
+        seen = []
+
+        def receive(values):
+            seen.append(values)
+            stop.set()
+
+        with patch.object(azan, 'prayer_times', return_value=timings), patch.object(azan, 'tick') as tick:
+            azan.run(stop, receive)
+            tick.assert_not_called()
+        self.assertEqual(seen, [timings])
