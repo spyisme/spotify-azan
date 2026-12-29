@@ -17,7 +17,7 @@ import pystray
 
 HOME = Path(os.environ["LOCALAPPDATA"]) / "SpotifyAzan"
 os.environ["AZAN_STATE_DIR"] = str(HOME)
-import azan
+from app import azan
 
 SETTINGS = HOME / "settings.json"
 ICON = Path(__file__).with_name("azan.ico")

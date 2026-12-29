@@ -20,15 +20,16 @@ Open the app, enter your Client ID and location, then **Sign in**, **Pair** and 
 sudo apt update && sudo apt install -y git python3 python3-venv golang-go
 git clone https://github.com/spyisme/spotify-azan.git
 cd spotify-azan
-sudo bash setup.sh
+sudo bash linux/setup.sh
 ```
 
 Use [Go 1.25+](https://go.dev/doc/install). Enter your Client ID and follow both Spotify prompts with the same account. The installer starts the service automatically.
 
-To change the default location (Cairo, Egypt) or pause times, edit [these settings](config.env.example) on your server.
+To change the default location (Cairo, Egypt) or pause times, edit [these settings](linux/config.env.example) on your server.
 
 ```bash
-sudo nano /opt/spotify-azan/config.env
+cd /opt/spotify-azan
+sudo nano config.env
 sudo systemctl restart spotify-azan
 ```
 

@@ -1,4 +1,4 @@
--r requirements.txt
+-r ../app/requirements.txt
 pyinstaller==6.22.0
 pystray==0.19.5
 Pillow==12.3.0

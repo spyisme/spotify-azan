@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Spotify Azan pauser. Run `python azan.py auth` once, then `python azan.py run`."""
+"""Spotify Azan scheduler and command-line interface."""
 import argparse
 import base64
 import datetime as dt
@@ -20,16 +20,20 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+# The Linux installer and Windows bundle place the helper beside the app.
 HERE = Path(__file__).resolve().parent
+SOURCE = HERE.name == 'app' and not getattr(sys, 'frozen', False)
+if HERE.name == 'app':
+    HERE = HERE.parent
 HELPER_FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-HELPER = HERE / ('azan-connect.exe' if os.name == 'nt' else 'azan-connect')
+HELPER = (HERE / 'build' if SOURCE else HERE) / ('azan-connect.exe' if os.name == 'nt' else 'azan-connect')
 LOG = logging.getLogger('spotify-azan')
 SESSION = requests.Session()
 
 
 def load_config():
     """Load simple KEY=VALUE settings for direct CLI runs; preserve existing env."""
-    config_file = Path(__file__).resolve().parent / 'config.env'
+    config_file = HERE / 'config.env'
     try:
         lines = config_file.read_text(encoding='utf-8').splitlines()
     except FileNotFoundError:

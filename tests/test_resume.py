@@ -2,7 +2,7 @@ import datetime as dt
 import unittest
 from unittest.mock import patch
 
-import azan
+from app import azan
 
 
 def playback(playing, device_id='phone'):
