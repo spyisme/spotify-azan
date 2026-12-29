@@ -45,11 +45,24 @@ sudo systemctl restart spotify-azan
 
 ## How it works
 
-The Windows app (Rust) and Ubuntu service (Python) fetch daily prayer times from AlAdhan using your city, country, time zone and calculation method. They cache the schedule locally and check it every three seconds by default.
+### Prayer scheduling
 
-- **Windows Local** uses Windows media controls (GSMTC) to pause only the Spotify desktop session. Core Audio tracks the output carrying Spotify’s audio. A detected disconnect cancels automatic resume, even if you reconnect.
-- **Windows Connected and Ubuntu Server** use the Spotify Web API to pause and resume playback. A paired, read-only Go observer watches Spotify Connect for changes to the active device and audio output during the pause.
+The [Windows app](windows/src/schedule.rs) (Rust) and [Ubuntu service](app/azan.py) (Python) fetch daily prayer times from AlAdhan using your city, country, time zone and calculation method. They cache the times locally, apply your before and after offsets, and check the schedule every three seconds by default.
 
-**Spotify stays paused** if the app can’t verify the original device and output. It only resumes playback it paused itself.
+### Free · Windows Local
+
+[Local mode](windows/src/local.rs) uses Windows media controls (GSMTC) to find a single Spotify desktop session. It sends explicit `TryPauseAsync` and `TryPlayAsync` commands to that session, so a browser or another media player keeps playing.
+
+Windows Core Audio matches Spotify’s process to its audio stream and output device. During the pause, the app listens for session changes, output switches and disconnects. Unplugging and reconnecting the same headphones still cancels resume if Windows reports the disconnect.
+
+### Premium · Windows Connected and Ubuntu Server
+
+Spotify Azan signs in using OAuth 2.0 with PKCE. It reads the active playback device from `GET /v1/me/player` and targets that device ID with the Spotify Web API’s pause and play commands.
+
+The playback device can stay the same while its audio output changes. For example, your phone can switch from earbuds to its speaker. A paired, read-only [Go observer](connect/main.go) watches Spotify Connect updates and compares the active device ID and its `AudioOutputDeviceInfo` with the original values. It requests a fresh snapshot before resume.
+
+### When does Spotify resume?
+
+Only if Spotify Azan paused active playback, Spotify is still paused, and the original device and output remain verified. A detected change, lost connection or app restart cancels automatic resume. The app also skips resume if it misses the 30-second window after the scheduled restart time.
 
 ![README views](https://visitor-badge.laobi.icu/badge?page_id=spyisme.spotify-azan&left_text=views)
