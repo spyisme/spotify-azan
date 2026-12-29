@@ -24,8 +24,8 @@ Close the window to keep Spotify Azan running in the tray. Change modes or timin
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/spyisme/spotify-azan)
 
-1. Deploy to your Cloudflare account. Set `ADMIN_KEY` to a random password of at least 24 characters and save it.
-2. Open your Worker URL and sign in with that key. Follow **Settings** to connect Spotify and choose your location.
+1. Deploy with `npm run deploy` and open your Worker URL.
+2. Sign in through Cloudflare and connect Spotify in **Settings**. If Access needs setup, follow the steps on screen.
 3. Turn on **Enable scheduling** and save. Check **Activity** for recent events.
 
 **Manual resume is the default.** Optional auto-resume checks the Spotify device once a minute. It cannot detect unplugged headphones, so music could resume on speakers. [Setup and limitations](cloudflare/README.md)
@@ -57,7 +57,7 @@ sudo systemctl restart spotify-azan
 
 ### Prayer scheduling
 
-All versions cache daily prayer times from AlAdhan using your city, country, time zone and calculation method. The [Windows app](windows/src/schedule.rs) and [Ubuntu service](app/azan.py) check the schedule every three seconds by default. The [Cloudflare Worker](cloudflare/schedule.js) runs once a minute and stores settings, prayer times and activity in D1.
+All versions cache daily prayer times from AlAdhan using your city, country, time zone and calculation method. The [Windows app](windows/src/schedule.rs) and [Ubuntu service](app/azan.py) check the schedule every three seconds by default. The [Cloudflare Worker](cloudflare/schedule.js) wakes five minutes before each prayer to recheck the APIs, then at your chosen pause time.
 
 ### Free · Windows Local
 

@@ -9,13 +9,12 @@ function message(text) {
 async function api(path,data) {
   const options = data ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)} : {};
   const response = await fetch("/api/"+path,options);
-  const result = await response.json();
-  if (response.status===401) {
-    $("login").hidden=false;
-    $("dashboard").hidden=$("logout").hidden=true;
+  if (response.status===403 || response.redirected) {
     state=null;
-    if (path==="status") return null;
+    $("dashboard").hidden=$("logout").hidden=true;
+    throw Error("Refresh the page to sign in with Cloudflare Access.");
   }
+  const result = await response.json();
   if (!response.ok) throw Error(result.error || "Request failed.");
   return result;
 }
@@ -95,7 +94,7 @@ function render() {
   $("status").textContent=!state.connected?"Spotify disconnected":!s.enabled?"Scheduling off":
     state.pending?"Paused until "+format(state.pending,{hour:"numeric",minute:"2-digit"}):"Scheduling on";
   $("policy").textContent=s.resume?"Same-device resume on. Headphone changes are invisible to Spotify’s Web API.":"Manual resume · Spotify stays paused until you press play.";
-  $("last").textContent=state.lastTick?"Last schedule check · "+format(state.lastTick,{dateStyle:"medium",timeStyle:"short"}):
+  $("last").textContent=state.nextWake?"Next check · "+format(state.nextWake,{dateStyle:"medium",timeStyle:"short"}):state.lastTick?"Last schedule check · "+format(state.lastTick,{dateStyle:"medium",timeStyle:"short"}):
     s.enabled?"Waiting for the first scheduled check.":"";
   $("events").replaceChildren(...state.logs.map(entry=>{
     const li=document.createElement("li"), time=document.createElement("time");
@@ -117,7 +116,6 @@ async function init() {
   if(!state) return;
   zones ??= await api("zones");
   $("dashboard").hidden=$("logout").hidden=false;
-  $("login").hidden=true;
   fill();
   const callback=new URLSearchParams(location.search).get("spotify");
   tab(!state.connected || callback?"settings":"home");
@@ -126,12 +124,7 @@ async function init() {
     message(callback==="connected"?"Spotify connected. Enable scheduling below and save.":"Could not connect Spotify. Check the Client ID and redirect URI.");
   }
 }
-$("login").onsubmit=task(async()=>{
-  await api("login",{key:$("key").value});
-  $("key").value="";
-  await init();
-});
-$("logout").onclick=task(async()=>{await api("logout",{});location.replace("/");});
+$("logout").onclick=()=>location.assign("/cdn-cgi/access/logout");
 $("country").onchange=()=>{chooseZone();$("city").value="";};
 $("client").oninput=controls;
 $("copy").onclick=task(async()=>{
@@ -184,6 +177,7 @@ for(const button of document.querySelectorAll("[data-tab]")) button.onclick=()=>
 };
 setInterval(countdown,1000);
 setInterval(()=>{
-  if(state && !document.hidden && $("settings").hidden) refresh().catch(()=>message("Could not update the dashboard."));
-},60000);
+  if(state?.nextWake && Date.now()>state.nextWake+5000 && !document.hidden && $("settings").hidden)
+    refresh().catch(()=>message("Could not update the dashboard."));
+},15000);
 task(init)();

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
-import worker from "./worker.js";
+import worker, {PrayerClock} from "./worker.js";
 import {defaults,dayAt} from "./schedule.js";
 
 // Only the D1 transport is mocked. Execute the Worker's SQL in real SQLite.
@@ -17,41 +17,68 @@ function setup(t) {
       run(){return {meta:stmt.run(...args)};}
     };
   }};
-  const env = {DB,ADMIN_KEY:crypto.randomUUID()};
+  const env = {DB};
+  const storage={
+    get(k){return this[k];},
+    put(k,v){this[k]=v;},
+    getAlarm(){return this.at??null;},
+    setAlarm(at){this.at=at;},
+    deleteAlarm(){this.at=null;}
+  };
+  const clock=new PrayerClock({storage,blockConcurrencyWhile:f=>f()},env);
+  env.CLOCK={get:()=>clock,idFromName:name=>name};
   const origin="https://unit.example";
+  const ctx={access:{getIdentity:async()=>({email:"me@example.org"})}};
   let cookie="";
   async function call(path,body) {
     const request = new Request(origin+path,{
       method:body?"POST":"GET",headers:{"Content-Type":"application/json",Origin:origin,Cookie:cookie},
       body:JSON.stringify(body)
     });
-    const r=await worker.fetch(request,env);
-    if (r.headers.has("set-cookie")) cookie=r.headers.get("set-cookie").split(";")[0];
-    return r;
+    const response=await worker.fetch(request,env,ctx);
+    if (response.headers.has("set-cookie")) cookie=response.headers.get("set-cookie").split(";")[0];
+    return response;
   }
-  return {call,env,sql};
+  return {call,env,sql,clock,storage,ctx};
 }
 
-test("dashboard requires the owner key and rejects cross-origin updates",async t=>{
-  const {call,env}=setup(t);
-  assert.equal((await call("/api/status")).status,401);
-  assert.equal((await call("/api/check",{})).status,401);
-  assert.equal((await call("/api/login",{key:"wrong"})).status,401);
-  const ok=await call("/api/login",{key:env.ADMIN_KEY});
-  assert.match(ok.headers.get("set-cookie"),/HttpOnly; SameSite=Lax; Path=\/; Max-Age=604800; Secure/);
-  const req=new Request("https://unit.example/api/save",{method:"POST",headers:{
-    Origin:"https://other.example","Content-Type":"application/json",Cookie:ok.headers.get("set-cookie")
-  },body:"{}"});
-  assert.equal((await worker.fetch(req,env)).status,403);
+test("Access is mandatory and owner passwords, cookies and raw headers have no authority",async t=>{
+  const {call,env,ctx}=setup(t);
+  const headers={"Cf-Access-Authenticated-User-Email":"me@example.org",Cookie:"__Host-azan=old"};
+  for (const path of ["/","/api/status","/api/check","/api/test","/api/login","/callback","/token-key"]) {
+    const req=new Request("https://unit.example"+path,{headers});
+    assert.equal((await worker.fetch(req,env,{})).status,403);
+  }
+  assert.equal((await call("/api/login",{key:"unused"})).status,404);
+  assert.equal((await call("/token-key")).status,404);
   assert.equal((await call("/api/status")).status,200);
-  await call("/api/logout",{});
-  assert.equal((await call("/api/status")).status,401);
+  env.ACCESS_EMAIL="other@example.org";
+  assert.equal((await call("/api/status")).status,403);
+  env.ACCESS_EMAIL="ME@example.org";
+  assert.equal((await call("/api/status")).status,200);
+  const req=new Request("https://unit.example/api/save",{method:"POST",headers:{
+    Origin:"https://other.example","Content-Type":"application/json"
+  },body:"{}"});
+  assert.equal((await worker.fetch(req,env,ctx)).status,403);
+  ctx.access.getIdentity=async()=>({});
+  assert.equal((await call("/api/status")).status,403);
+});
+
+test("token encryption is independent of the Access identity",async t=>{
+  const {env,clock}=setup(t);
+  const key=await clock.tokenKey();
+  assert.ok(key.length>=32);
+  assert.equal(await clock.tokenKey(),key);
+  env.TOKEN_KEY=crypto.randomUUID();
+  assert.equal(await clock.tokenKey(),env.TOKEN_KEY);
 });
 
 test("one-owner setup, callback, schedule check and disconnect",async t=>{
-  const {call,env,sql}=setup(t);
+  const {call,env,clock,storage,sql}=setup(t);
   const client="a".repeat(32);
-  const now=Date.now();
+  const now=Date.parse("2026-12-30T07:40:00Z");
+  let instant=now;
+  t.mock.method(Date,"now",()=>instant);
   let reads=0;
   t.mock.method(globalThis,"fetch",async (url,options)=>{
     if(url.startsWith("https://api.aladhan.com/")){
@@ -71,7 +98,6 @@ test("one-owner setup, callback, schedule check and disconnect",async t=>{
     reads++;
     return new Response(null,{status:204});
   });
-  await call("/api/login",{key:env.ADMIN_KEY});
   const settings={...defaults,enabled:true,client};
   const saved=await (await call("/api/save",settings)).json();
   assert.equal(saved.settings.enabled,false);
@@ -92,13 +118,24 @@ test("one-owner setup, callback, schedule check and disconnect",async t=>{
   const raw=sql.prepare("SELECT data FROM app").get().data;
   assert.ok(!raw.includes("mock_access") && !raw.includes("mock_refresh"));
   const data=JSON.parse(raw);
-  data.days[dayAt(now,settings.zone)]=[{name:"Test",key:"Test",at:now}];
+  data.days[dayAt(now,settings.zone)]=[{name:"Test",key:"Test",at:now+60000}];
   sql.prepare("UPDATE app SET data=?").run(JSON.stringify(data));
-  const event={scheduledTime:now,noRetry(){}};
-  await worker.scheduled(event,env);
-  await worker.scheduled(event,env);
+  assert.ok(enabled.nextWake && storage.at);
+  await clock.alarm();
+  await clock.alarm();
   assert.equal(reads,2);
+  // A preflight refreshes both APIs but must never issue a playback command.
+  const check=Date.parse("2026-12-30T07:55:00Z");
+  instant=check;
+  data.days={"2026-12-30":[{name:"Fajr",key:"2026-12-30/Fajr",at:check+300000}]};
+  delete data.lastTick;
+  sql.prepare("UPDATE app SET data=?").run(JSON.stringify(data));
+  await clock.alarm();
+  assert.equal(reads,3);
+  assert.equal(storage.at,check+240000);
+  assert.equal(JSON.parse(sql.prepare("SELECT data FROM app").get().data).days["2026-12-30"].length,5);
   const disconnected=await (await call("/api/disconnect",{})).json();
+  assert.equal(storage.at,null);
   assert.ok(!disconnected.connected && !disconnected.settings.enabled);
   assert.equal(JSON.parse(sql.prepare("SELECT data FROM app").get().data).credentials,null);
 });

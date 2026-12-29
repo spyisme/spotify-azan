@@ -1,7 +1,8 @@
 import zones from "../windows/zones.json" with {type:"json"};
-import {defaults, refreshDays, tick, log, cancel, activeDevice} from "./schedule.js";
-import {begin, complete, random, bytes, encode, spotify, SpotifyError} from "./spotify.js";
+import {defaults, loadDay, nextWake, refreshDays, tick, log, cancel, activeDevice} from "./schedule.js";
+import {begin, complete, random, spotify, SpotifyError} from "./spotify.js";
 import {playbackTest} from "./playback-test.js";
+import {accessPage} from "./access-page.js";
 
 const reply = (value,status=200,headers={}) => Response.json(value,{status,headers:{
   "Cache-Control":"no-store","Referrer-Policy":"no-referrer",...headers
@@ -24,7 +25,7 @@ async function read(db) {
   return JSON.parse(row.data);
 }
 
-// Serialize cron and dashboard writes. The owner check fences a timed-out invocation.
+// Serialize alarm and dashboard writes. The owner check fences a timed-out invocation.
 async function exclusive(db, task) {
   await read(db);
   const id = random(), now = Date.now();
@@ -57,33 +58,23 @@ function validate(data) {
   return s;
 }
 
-async function handle(req,env) {
+async function handle(req,env,email) {
   const url = new URL(req.url), path = url.pathname;
-  if (!env.ADMIN_KEY || env.ADMIN_KEY.length<24 || env.ADMIN_KEY.trim().length<24)
-    return fail("Set ADMIN_KEY to a private random password of at least 24 characters in Cloudflare Worker secrets.",503);
   const local = url.protocol==="http:" && ["localhost","127.0.0.1"].includes(url.hostname);
   if (!local && url.protocol!=="https:") return fail("Use HTTPS.",403);
-  const cookie = local ? "azan" : "__Host-azan";
-  const session = req.headers.get("Cookie")?.split(/; */).find(t=>t.startsWith(cookie+"="))?.slice(cookie.length+1);
-  const cookieHeader = value => ({"Set-Cookie":cookie+"="+value+"; HttpOnly; SameSite=Lax; Path=/; Max-Age="+
-    (value ? 604800 : 0)+(local?"":"; Secure")});
-  const key = await crypto.subtle.importKey("raw",bytes(env.ADMIN_KEY),
-    {name:"HMAC",hash:"SHA-256"},false,["sign","verify"]);
-  const sign = async text => encode(await crypto.subtle.sign("HMAC",key,bytes(text)));
+  const cookie=local?"azan-pkce":"__Host-azan-pkce";
+  const pkceCookie=value=>cookie+"="+value+"; HttpOnly; SameSite=Lax; Path=/; Max-Age="+
+    (value?600:0)+(local?"":"; Secure");
+  const tokenKey = async () => {
+    if (env.TOKEN_KEY) return env.TOKEN_KEY;
+    const vault=env.CLOCK.get(env.CLOCK.idFromName("schedule"));
+    const r=await vault.fetch(new Request("https://clock.internal/token-key"));
+    if (!r.ok) throw Error("Storage unavailable");
+    return r.json();
+  };
   const post = req.method==="POST";
   if (post && (req.headers.get("Origin")!==url.origin ||
       req.headers.get("Content-Type")!=="application/json")) return fail("Invalid request.",403);
-  if (post && path==="/api/login") {
-    const {key:input} = await req.json();
-    if (typeof input!=="string" || input.length>1024 || await sign("login:"+input)!==await sign("login:"+env.ADMIN_KEY))
-      return fail("Incorrect owner key.",401);
-    const text = (Date.now()+604800000)+"."+random();
-    return reply({ok:true},200,cookieHeader(text+"."+await sign("session:"+text)));
-  }
-  const [expires,nonce,sig] = session?.split(".") || [];
-  if (!nonce || !(Number(expires)>Date.now()) || sig!==await sign("session:"+expires+"."+nonce))
-    return fail("Sign in with your owner key.",401);
-  if (post && path==="/api/logout") return reply({ok:true},200,cookieHeader(""));
   if (req.method==="GET" && path==="/api/status") return reply(view(await read(env.DB)));
   if (req.method==="GET" && path==="/api/zones") return reply(zones);
   if (post && path==="/api/test") {
@@ -92,7 +83,7 @@ async function handle(req,env) {
     return exclusive(env.DB,async (state,commit)=>{
       if (!state.credentials) return fail("Connect Spotify first.");
       try {
-        const result = await playbackTest(state,action,spotify(state,env.ADMIN_KEY,commit),commit);
+        const result = await playbackTest(state,action,spotify(state,await tokenKey(),commit),commit);
         log(state,"Playback test · "+result);
         return reply({result});
       } catch (e) {
@@ -106,7 +97,7 @@ async function handle(req,env) {
     return exclusive(env.DB,async (state,commit)=>{
       if (!state.credentials) return fail("Connect Spotify first.");
       try {
-        const player = await spotify(state,env.ADMIN_KEY,commit).player();
+        const player = await spotify(state,await tokenKey(),commit).player();
         const result = !player ? "Spotify connected. No active playback session." :
           !activeDevice(player) ? "Spotify connected. No controllable device." :
           player.is_playing ? "Spotify is playing on an active device." :
@@ -124,7 +115,9 @@ async function handle(req,env) {
     return exclusive(env.DB,async state=>{
       let status = "connected";
       try {
-        await complete(state,url,session,env.ADMIN_KEY);
+        const nonce=req.headers.get("Cookie")?.split(/; */).find(c=>c.startsWith(cookie+"="))?.slice(cookie.length+1);
+        if (!nonce) throw Error("Missing authorization session");
+        await complete(state,url,email+":"+nonce,await tokenKey());
         state.testPause = null;
         cancel(state,"Spotify reconnected");
         state.settings.enabled = false;
@@ -134,7 +127,7 @@ async function handle(req,env) {
         log(state,"Spotify sign-in failed or expired. Try again.");
       }
       return new Response(null,{status:303,headers:{Location:"/?spotify="+status,
-        "Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
+        "Set-Cookie":pkceCookie(""),"Cache-Control":"no-store","Referrer-Policy":"no-referrer"}});
     });
   }
   if (!post || !["/api/save","/api/connect","/api/disconnect"].includes(path)) return fail("Not found.",404);
@@ -148,7 +141,8 @@ async function handle(req,env) {
       log(state,"Disconnected Spotify and removed the saved authorization.");
     } else if (path==="/api/connect") {
       if (!state.settings.client) return fail("Save your Client ID first.");
-      return reply({url:await begin(state,url.origin,session)});
+      const nonce=random();
+      return reply({url:await begin(state,url.origin,email+":"+nonce)},200,{"Set-Cookie":pkceCookie(nonce)});
     } else {
       const next = validate(data);
       if (!next) return fail("Check your Client ID, location and timing. The pause must last at least one minute.");
@@ -171,35 +165,113 @@ async function handle(req,env) {
   });
 }
 
-export async function scheduled(event,env) {
-  event.noRetry();
-  if (!env.ADMIN_KEY || env.ADMIN_KEY.length<24) return;
-  const saved = await read(env.DB);
-  if (!saved.settings.enabled || !saved.credentials) return;
-  await exclusive(env.DB,async (s,commit)=>{
-    if (!s.settings.enabled || !s.credentials || s.lastTick>=event.scheduledTime) return;
-    s.lastTick = event.scheduledTime;
-    try {
-      await refreshDays(s,Date.now());
-      s.lookupFailed = false;
-    } catch {
-      if (!s.lookupFailed) log(s,"Prayer time lookup failed. Retrying next minute.");
-      s.lookupFailed = true;
+const minute = 60000;
+
+export async function runAlarm(env,key) {
+  const result = await exclusive(env.DB,async (s,commit)=>{
+    const now=Date.now(), slot=Math.floor(now/minute)*minute;
+    if (!s.settings.enabled || !s.credentials || s.lastTick>=slot) return;
+    s.lastTick=slot;
+    const api=spotify(s,key,commit);
+    const due = offset => Object.values(s.days).flat().find(p=>
+      !s.done.includes(p.key) && Math.floor(p.at/minute)*minute-offset*minute===slot);
+    const check=due(5);
+    // Never let a prayer-time lookup delay a pending safety check.
+    if (!s.ticket) {
+      try {
+        if (check) {
+          const day=check.key.split("/")[0];
+          s.days[day]=await loadDay(s.settings,day);
+        }
+        await refreshDays(s,now);
+        s.lookupFailed=false;
+      } catch {
+        if (!s.lookupFailed) log(s,"Prayer lookup failed. Using saved times and retrying later.");
+        s.lookupFailed=true;
+      }
     }
-    if (Date.now()-event.scheduledTime>=60000) return cancel(s,"Delayed schedule check");
     try {
-      await tick(s,Date.now(),spotify(s,env.ADMIN_KEY,commit),commit);
+      if (Date.now()>=slot+minute) return cancel(s,"Delayed schedule check");
+      if (s.ticket || due(s.settings.before)) {
+        await tick(s,Date.now(),api,commit);
+      } else if (check) {
+        await api.player();
+        log(s,check.name+" · Spotify check passed.");
+      }
     } catch (e) {
       cancel(s,"Playback could not be verified");
       log(s,e instanceof SpotifyError ? e.message : "Check failed. No automatic resume for this pause.");
     }
   });
+  if (result?.status===409) throw Error("Schedule busy");
+}
+
+// One SQLite-backed Durable Object per installation. D1 remains authoritative.
+export class PrayerClock {
+  constructor(ctx,env) {
+    this.ctx=ctx;
+    this.env=env;
+  }
+  async arm() {
+    const state=await read(this.env.DB);
+    const next=nextWake(state,Date.now());
+    const current=await this.ctx.storage.getAlarm();
+    if (next===null) {
+      if (current!==null) await this.ctx.storage.deleteAlarm();
+      return null;
+    }
+    if (current!==next) await this.ctx.storage.setAlarm(Math.max(next,Date.now()+250));
+    return this.ctx.storage.getAlarm();
+  }
+  // Only the private Durable Object binding exposes this operation.
+  async tokenKey() {
+    if (this.env.TOKEN_KEY) return this.env.TOKEN_KEY;
+    let key=await this.ctx.storage.get("token-key");
+    if (!key) {
+      key=random();
+      await this.ctx.storage.put("token-key",key);
+    }
+    return key;
+  }
+  async fetch(request) {
+    return this.ctx.blockConcurrencyWhile(async()=>{
+      if (new URL(request.url).pathname==="/token-key") return Response.json(await this.tokenKey());
+      return Response.json(await this.arm());
+    });
+  }
+  async alarm() {
+    // Keep a recovery wake-up even if D1 is unavailable beyond platform retries.
+    await this.ctx.storage.setAlarm(Date.now()+minute);
+    await runAlarm(this.env,await this.tokenKey());
+    await this.arm();
+  }
 }
 
 export default {
-  async fetch(request,env) {
-    try { return await handle(request,env); }
-    catch { return fail("Could not complete the request. Please retry.",500); }
-  },
-  scheduled
+  async fetch(request,env,ctx,assets) {
+    try {
+      // Cloudflare populates ctx.access after authentication. Never trust client headers.
+      const path=new URL(request.url).pathname;
+      let identity;
+      try { identity=await ctx?.access?.getIdentity(); }
+      catch { /* An unavailable identity must never grant access. */ }
+      const email=identity?.email?.trim().toLowerCase();
+      if (!email || (env.ACCESS_EMAIL && email!==env.ACCESS_EMAIL.trim().toLowerCase())) {
+        if (request.method==="GET" && ["/","/index.html","/callback"].includes(path))
+          return accessPage(!!ctx?.access);
+        return fail("Cloudflare Access required.",403);
+      }
+      if (assets?.has(path) && request.method==="GET") return assets.get(path)();
+      const response=await handle(request,env,email);
+      if ((response.ok && ["/api/save","/api/disconnect","/api/status"].includes(path)) ||
+          (response.status===303 && path==="/callback")) {
+        const clock=env.CLOCK.get(env.CLOCK.idFromName("schedule"));
+        const armed=await clock.fetch(new Request("https://clock.internal/"));
+        if (!armed.ok) throw Error("Alarm unavailable");
+        if (path==="/api/status" || path==="/api/save")
+          return reply({...await response.json(),nextWake:await armed.json()});
+      }
+      return response;
+    } catch { return fail("Could not complete the request. Please retry.",500); }
+  }
 };

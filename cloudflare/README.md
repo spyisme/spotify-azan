@@ -6,13 +6,19 @@ One deployment serves one Spotify Premium account. The scheduler runs even when 
 
 ## First setup
 
-1. Sign in to Cloudflare and GitHub. Accept the Worker and D1 database names or choose your own. Set `ADMIN_KEY` to a unique random password of at least 24 characters. Save it in a password manager.
-2. Open the deployed HTTPS URL. Only the sign-in page is public. Sign in with your owner key.
+1. Click **Deploy to Cloudflare**. Keep `npm run deploy` as the deploy command. It tries to protect this Worker with Cloudflare Access.
+2. Open the Worker URL. Sign in or follow **Finish securing your dashboard** if automatic setup was unavailable. Allow only your email. On shared accounts, **Cloudflare account** includes every member.
 3. In **Settings**, copy the redirect URI. Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), choose **Web API** and add that exact URI. It ends with `/callback`.
 4. Paste the Client ID, choose your location, check the calculation method and select **Save and connect Spotify**. Approve access in Spotify. No Client Secret or pairing code is needed.
-5. Enable scheduling and save. The Worker runs once a minute. A [new cron trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/) can take up to 15 minutes to start.
+5. Enable scheduling and save. Home shows the next scheduled check. If upgrading from the minute-by-minute scheduler, open Home once after deploying to start the clock.
 
-If the deploy screen doesn't ask for the owner key, add it as an encrypted Worker secret under **Settings → Variables and Secrets**. The dashboard stays locked without it.
+The dashboard stays locked without Cloudflare Access. Anyone allowed by the policy can manage playback. To restrict a shared policy further, set the Worker variable `ACCESS_EMAIL` to your own email.
+
+## Schedule
+
+A [Durable Object alarm](https://developers.cloudflare.com/durable-objects/api/alarms/) wakes five minutes before each prayer to refresh AlAdhan times and check Spotify. At your pause time the Worker reads playback again. Start playback before that point. It won't keep trying to pause music started later. Failed prayer lookups use cached times and retry after 15 minutes.
+
+With the default settings, five prayers take about 10 alarms per day. Optional auto-resume adds up to six checks per successful pause with the default offsets. Disabling scheduling removes the alarm.
 
 ## Resume behavior
 
@@ -29,10 +35,12 @@ A missing check, playback change, failed verification, settings change or missed
 - **Settings → Test playback** lets you check the current player, pause it, or run a five-second pause and resume. **Test resume** only works within two minutes of **Test pause**. Both resume tests require the same Spotify device and work independently of scheduled auto-resume. Keep headphones connected throughout the test.
 - **Activity** lists the latest 50 events. The Worker never stores device names or tokens in this log.
 
-The Worker stores settings, cached prayer times, pending playback state and the encrypted Spotify grant in D1. Changing the owner key invalidates dashboard sessions and the stored grant. Disconnect and reconnect Spotify with the new key. City, country, time zone and calculation method are sent to AlAdhan for prayer times.
+The Worker stores settings, cached prayer times, pending playback state and the encrypted Spotify grant in D1. New installs generate a private encryption key in the Durable Object. Keep its storage intact. When upgrading, copy your previous encryption secret into the Worker secret `TOKEN_KEY` to retain the Spotify grant, or reconnect Spotify. City, country, time zone and calculation method are sent to AlAdhan for prayer times.
 
 ## Development
 
-Use Node 24. Run `npm ci`, set a private test key in `.dev.vars`, then run `npm run dev`. Use a separate Spotify test app with `http://127.0.0.1:8787/callback`. Run `npm test` for the offline checks.
+Use Node 24. Run `npm ci` and `npm test`. To run locally, add [a simulated Access identity](https://developers.cloudflare.com/changelog/post/2026-08-14-workers-access/) under `access.dev` in your local config, then run `npm run dev`. Use a separate Spotify test app with `http://127.0.0.1:8787/callback`.
 
-For manual deployment, create a D1 database and replace the placeholder `database_id` in your local Wrangler config. Deploy with `npm run deploy`, then set the Worker secret using `npx wrangler secret put ADMIN_KEY`. The Worker initializes the schema automatically.
+For manual deployment, create a D1 database, replace the placeholder `database_id` in your local Wrangler config and run `npm run deploy`. The Worker initializes the schema automatically.
+
+The deploy script uses the deployment token’s [user email](https://developers.cloudflare.com/api/resources/user/methods/get/) and needs permission to read and create [Access applications](https://developers.cloudflare.com/workers/configuration/cloudflare-access/). Use a personal deployment identity. If the token belongs to a different person, that person could receive dashboard access. Existing policies are left in place. The management token stays in the build environment.

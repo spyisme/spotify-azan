@@ -110,3 +110,22 @@ export async function tick(state, now, api, commit, clock = Date.now) {
                     start:now, end, lastSlot:slot};
   }
 }
+
+
+// Only an outstanding resume needs consecutive minute checks.
+export function nextWake(state, now) {
+  const {enabled,before} = state.settings;
+  if (!enabled || !state.credentials) return null;
+  const slot = Math.floor(now/MIN)*MIN;
+  let next = Infinity;
+  if (state.ticket) next = Math.max(slot,(state.ticket.lastSlot+1)*MIN);
+  for (const prayer of Object.values(state.days).flat()) {
+    if (state.done.includes(prayer.key)) continue;
+    for (const time of [prayer.at-5*MIN,prayer.at-before*MIN]) {
+      if (time>=slot && time>(state.lastTick ?? 0)) next = Math.min(next,time);
+    }
+  }
+  // Recover from a stale cache or a failed lookup without all-day polling.
+  if (!Number.isFinite(next) || state.lookupFailed) next=Math.min(next,slot+15*MIN);
+  return next;
+}

@@ -123,3 +123,25 @@ test("activity stays bounded",()=>{
   assert.equal(s.logs.length,50);
   assert.equal(s.logs[0].message,"54");
 });
+
+
+import {nextWake} from "./schedule.js";
+
+test("wake only at preflight, configured pause, and pending safety checks",()=>{
+  const at=Date.parse("2026-12-29T10:00Z"), m=60000;
+  const s={credentials:true,settings:{enabled:true,before:1},done:[],
+    days:{today:[{at,key:"first"},{at:at+120*m,key:"second"}]}};
+  assert.equal(nextWake(s,at-30*m),at-5*m);
+  s.lastTick=at-5*m;
+  assert.equal(nextWake(s,at-5*m+100),at-m);
+  s.lastTick=at-m;
+  assert.equal(nextWake(s,at-m+50),at+115*m);
+  s.ticket={lastSlot:at/m-1};
+  assert.equal(nextWake(s,at-m+50),at);
+  s.ticket=null;
+  s.settings.enabled=false;
+  assert.equal(nextWake(s,at),null);
+  s.settings.enabled=true;
+  s.credentials=null;
+  assert.equal(nextWake(s,at),null);
+});

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "deploy": "wrangler deploy",
+    "deploy": "node cloudflare/deploy.js",
     "dev": "wrangler dev --test-scheduled",
     "test": "node --test cloudflare/*.test.js"
   },
