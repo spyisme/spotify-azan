@@ -48,7 +48,7 @@ type Times = Vec<(&'static str, i64)>;
 pub fn times(s: &Settings, date: NaiveDate) -> Result<Times> {
     let zone = s.validate()?.0;
     let key = format!("{}:{}:{}:{}:{}", date, s.city, s.country, s.zone, s.method);
-    let mut cache = load("prayers.json").unwrap_or(json!({}));
+    let cache = load("prayers.json").unwrap_or(json!({}));
     let mut data = cache[&key].clone();
     let fetch = data.is_null();
     if fetch {
@@ -80,6 +80,11 @@ pub fn times(s: &Settings, date: NaiveDate) -> Result<Times> {
         out.push((name, local.timestamp()));
     }
     if fetch {
+        // Merge against the latest cache if a settings change or midnight
+        // started another lookup while the HTTP request was in flight.
+        static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = WRITE.lock().unwrap();
+        let mut cache = load("prayers.json").unwrap_or(json!({}));
         let cutoff = (date - Days::new(2)).to_string();
         cache
             .as_object_mut()
@@ -123,13 +128,26 @@ fn current(now: i64, day: NaiveDate, times: &Times, before: i64, after: i64) -> 
         .max_by_key(|w| w.start)
 }
 
-pub fn run(s: Settings, stop: &AtomicBool, emit: &impl Fn(Value)) -> Result<()> {
-    let (zone, before, after) = s.validate()?;
+pub fn run(
+    s: Settings,
+    stop: &AtomicBool,
+    emit: &(impl Fn(Value) + Clone + Send + 'static),
+) -> Result<()> {
     let mut player: Box<dyn Playback> = if s.mode == "local" {
         Box::new(local::Local::new()?)
     } else {
         Box::new(connected::Connected::new(s.client.clone())?)
     };
+    run_with_player(s, stop, emit, player.as_mut())
+}
+
+fn run_with_player(
+    s: Settings,
+    stop: &AtomicBool,
+    emit: &(impl Fn(Value) + Clone + Send + 'static),
+    player: &mut dyn Playback,
+) -> Result<()> {
+    let (zone, before, after) = s.validate()?;
     let mut state: State = if home().join("state.json").exists() {
         serde_json::from_value(load("state.json")?)?
     } else {
@@ -137,7 +155,7 @@ pub fn run(s: Settings, stop: &AtomicBool, emit: &impl Fn(Value)) -> Result<()> 
     };
     let mut day = None;
     let mut today = vec![];
-    let mut tomorrow = vec![];
+    let mut tomorrow_ready = Arc::new(AtomicBool::new(false));
     // Tickets live only in memory. A restart must never authorize a resume.
     let mut pending = None;
     let (mut check, mut retry) = (0, 0);
@@ -145,12 +163,35 @@ pub fn run(s: Settings, stop: &AtomicBool, emit: &impl Fn(Value)) -> Result<()> 
         let date = Utc::now().with_timezone(&zone).date_naive();
         if day != Some(date) {
             today = times(&s, date)?;
-            tomorrow.clear();
+            tomorrow_ready = Arc::new(AtomicBool::new(false));
             day = Some(date);
             retry = 0;
             emit(json!({"times":today}));
         }
         let now = Utc::now().timestamp();
+        // Never wait for Isha playback checks to publish tomorrow's Fajr,
+        // or let a network lookup delay a scheduled pause or resume.
+        if !tomorrow_ready.load(SeqCst) && now >= retry {
+            retry = now + 60;
+            let ready = tomorrow_ready.clone();
+            let settings = s.clone();
+            let mut combined = today.clone();
+            let publish = emit.clone();
+            thread::spawn(move || {
+                let result = times(&settings, date + Days::new(1));
+                if Utc::now().with_timezone(&zone).date_naive() != date {
+                    return;
+                }
+                match result {
+                    Ok(next) => {
+                        combined.extend(next);
+                        ready.store(true, SeqCst);
+                        publish(json!({"times":combined}));
+                    }
+                    Err(_) => publish(json!({"tomorrowUnavailable":true})),
+                }
+            });
+        }
         let window = current(now, date, &today, before, after);
         if pending.as_ref() != window.as_ref().map(|w| &w.key) {
             player.cancel();
@@ -186,13 +227,6 @@ pub fn run(s: Settings, stop: &AtomicBool, emit: &impl Fn(Value)) -> Result<()> 
             .iter()
             .any(|(_, at)| *at - before > now && *at - before - now < 90)
         {
-            if tomorrow.is_empty() && now >= retry {
-                retry = now + 60;
-                if let Ok(next) = times(&s, date + Days::new(1)) {
-                    tomorrow = next;
-                    emit(json!({"times":([today.clone(),tomorrow.clone()].concat())}));
-                }
-            }
             if now >= check && !stop.load(SeqCst) {
                 check = now + 86400;
                 if let Err(e) = player.check(date) {
@@ -248,4 +282,82 @@ fn invalid_settings() {
     s.after = "1".into();
     s.zone = "Unknown".into();
     assert!(s.validate().is_err());
+}
+
+#[test]
+fn starting_during_isha_publishes_tomorrows_fajr() {
+    // Run with a private profile so the test never reads or changes real settings.
+    const CHILD: &str = "AZAN_TEST_ISHA_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "schedule::starting_during_isha_publishes_tomorrows_fajr",
+            ])
+            .env(CHILD, "1")
+            .env("LOCALAPPDATA", dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    struct Silent;
+    impl Playback for Silent {
+        fn pause(&mut self, _: bool, _: i64, _: &AtomicBool) -> Result<bool> {
+            Ok(false)
+        }
+        fn resume(&mut self, _: i64, _: &AtomicBool) -> Result<()> {
+            panic!("No resume expected")
+        }
+        fn cancel(&mut self) {}
+    }
+    fs::create_dir_all(home()).unwrap();
+    let now = Utc::now();
+    let zone = if now.format("%H").to_string().parse::<u8>().unwrap() < 12 {
+        chrono_tz::Etc::GMTMinus9
+    } else {
+        chrono_tz::Etc::GMTPlus3
+    };
+    let local = now.with_timezone(&zone);
+    let date = local.date_naive();
+    let tomorrow = date + Days::new(1);
+    let s = Settings {
+        mode: "local".into(),
+        country: "Test".into(),
+        city: "Test".into(),
+        zone: zone.to_string(),
+        method: "5".into(),
+        before: "1".into(),
+        after: "5".into(),
+        ..Default::default()
+    };
+    let mut cache = json!({});
+    for day in [date, tomorrow] {
+        cache[format!("{day}:Test:Test:{zone}:5")] = json!({"Fajr":"05:18","Dhuhr":"06:00","Asr":"07:00","Maghrib":"08:00","Isha":local.format("%H:%M").to_string()});
+    }
+    save("prayers.json", &cache).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let (tx, rx) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        run_with_player(
+            s,
+            &flag,
+            &move |v| {
+                let _ = tx.send(v);
+            },
+            &mut Silent,
+        )
+    });
+    let first = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(first["times"].as_array().unwrap().len(), 5);
+    let second = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    stop.store(true, SeqCst);
+    worker.join().unwrap().unwrap();
+    let expected = zone
+        .from_local_datetime(&tomorrow.and_hms_opt(5, 18, 0).unwrap())
+        .unwrap()
+        .timestamp();
+    assert_eq!(second["times"][5], json!(["Fajr", expected]));
 }

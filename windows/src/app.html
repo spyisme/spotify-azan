@@ -40,7 +40,7 @@ hr{width:100%;border:0;border-top:1px solid #2a4043;margin:0}
 <script>
 const zones=__ZONES__;
 const $=id=>document.getElementById(id);
-let s,ready,linked,screenName='',times=[],busy=false,tip='',warning='';
+let s,ready,linked,screenName='',times=[],busy=false,tomorrowUnavailable=false,tip='',warning='';
 const send=(action,extra={})=>window.ipc.postMessage(JSON.stringify({action,...extra}));
 const local=()=>s.mode==='local';
 function button(text,handler,cls=''){
@@ -172,7 +172,7 @@ function toggle(){if(!busy&&ready){s.enabled=!s.enabled;submit()}}
 function tick(){
  if(!s||!ready)return;
  const now=Date.now()/1000,next=s.enabled&&times.find(t=>t[1]>now);
- let name=s.enabled?'Loading…':'Stopped',clock='',time='';
+ let name=s.enabled?(tomorrowUnavailable?'Retrying…':'Loading…'):'Stopped',clock='',time='';
  if(next){
  const [prayer,at]=next,n=Math.ceil(at-now),pad=x=>String(x).padStart(2,'0');
  name=prayer;
@@ -180,6 +180,7 @@ function tick(){
  const day=t=>new Date(t*1000).toLocaleDateString('en-US',{timeZone:s.zone});
  time=(day(now)===day(at)?'Today':'Tomorrow')+' at '+new Date(at*1000).toLocaleTimeString('en-US',{timeZone:s.zone,hour:'numeric',minute:'2-digit'});
  }
+ if(!next&&s.enabled&&tomorrowUnavailable)time='Couldn’t load tomorrow’s prayer times. Retrying in a minute.';
  const text=warning||name+' '+clock+' '+time;
  if(tip!==text){tip=text;send('tip',{text})}
  if(screenName==='home'){$('name').textContent=name;$('clock').textContent=clock;$('time').textContent=time}
@@ -188,14 +189,15 @@ function receive(v){
  if(v.toggle)return toggle();
  if(v.error){lock(false);if(screenName==='pair')pair();message(v.error);return}
  if(v.warning){warning=v.warning;if(screenName==='home')message(warning);return}
- if(v.times){times=v.times;if(warning.startsWith('Check your location')){warning='';if(screenName==='home')message('')}tick();return}
+ if(v.tomorrowUnavailable){tomorrowUnavailable=true;tick();return}
+ if(v.times){tomorrowUnavailable=false;times=v.times;if(warning.startsWith('Check your location')){warning='';if(screenName==='home')message('')}tick();return}
  if(v.code){
  $('code').textContent=v.code;
  $('get').disabled=false;$('get').textContent='Copy code and open Spotify Pair ↗';
  $('get').onclick=()=>{copy('code');send('pairSite')};message('');return
  }
  if(v.settings){
- lock(false);s=v.settings;ready=v.ready;linked=v.linked;times=[];warning='';
+ lock(false);s=v.settings;ready=v.ready;linked=v.linked;tomorrowUnavailable=false;times=[];warning='';
  if(!s.mode)modes();else if(ready)home();else if(linked)pair();else if(v.action==='logout')login();else dashboard();
  }
 }

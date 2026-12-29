@@ -102,7 +102,7 @@ impl Worker {
             if stop.load(SeqCst) {
                 return;
             }
-            let emit = |v: Value| {
+            let emit = move |v: Value| {
                 let _ = tx.send_event(Msg::Output(id, v));
             };
             let mut task = || -> Result<()> {
