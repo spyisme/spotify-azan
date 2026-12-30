@@ -49,7 +49,7 @@ function controls() {
   $("enabled").disabled=!linked;
   if(!linked) $("enabled").checked=false;
   $("hint").hidden=linked;
-  $("save").textContent=linked ? "Save settings" : "Save and connect Spotify";
+  $("save").textContent=linked ? (state.setupPending?"Finish setup":"Save settings") : "Save and connect Spotify";
   $("guide").hidden=linked;
 }
 function fill() {
@@ -64,10 +64,28 @@ function fill() {
   }
   $("redirect").value=location.origin+"/callback";
   $("disconnect").hidden=!state.connected;
-  $("tests").hidden=!state.connected;
-  $("account").textContent=state.connected?"Spotify connected":"Connect Spotify";
   controls();
+  if(state.setupPending && state.connected) $("enabled").checked=true;
+  showStep(state.setupPending ? (state.connected ? 2 : 1) : 0);
 }
+
+function showStep(step) {
+  $("tabs").hidden=$("live").hidden=!!step;
+  $("steps").hidden=!step;
+  Array.from($("steps").children).forEach((el,i)=>{
+    el.setAttribute("aria-current",i+1===step?"step":"false");
+  });
+  $("spotify").hidden=step>1;
+  $("authorize").hidden=step!==1;
+  $("tests").hidden=step ? step!==2 : !state.connected;
+  $("playerGuide").hidden=$("continue").hidden=step!==2;
+  $("location").hidden=$("playback").hidden=step===1 || step===2;
+  $("back").hidden=$("scheduleGuide").hidden=step!==3;
+  $("account").textContent=step===1?"Get your Spotify Client ID":state.connected?"Spotify connected":"Connect Spotify";
+  window.scrollTo(0,0);
+}
+$("continue").onclick=()=>showStep(3);
+$("back").onclick=()=>showStep(2);
 
 function format(time,options) {
   return new Date(time).toLocaleString(undefined,{timeZone:state.settings.zone,...options});
@@ -118,10 +136,11 @@ async function init() {
   $("dashboard").hidden=$("logout").hidden=false;
   fill();
   const callback=new URLSearchParams(location.search).get("spotify");
-  tab(!state.connected || callback?"settings":"home");
+  tab(state.setupPending || !state.connected || callback?"settings":"home");
   if(callback) {
     history.replaceState(null,"","/");
-    message(callback==="connected"?"Spotify connected. Enable scheduling below and save.":"Could not connect Spotify. Check the Client ID and redirect URI.");
+    if(callback!=="connected") message("Could not connect Spotify. Check the Client ID and redirect URI.");
+    else if(!state.setupPending) message("Spotify connected. Enable scheduling below and save.");
   }
 }
 $("logout").onclick=()=>location.assign("/cdn-cgi/access/logout");
@@ -132,14 +151,23 @@ $("copy").onclick=task(async()=>{
   $("copy").textContent="Copied";
   setTimeout(()=>$("copy").textContent="Copy",1500);
 });
+$("connect").onclick=task(async()=>{
+  const input=$("client");
+  input.value=input.value.trim();
+  if(!input.reportValidity()) return;
+  const {url}=await api("connect",{client:input.value});
+  location.assign(url);
+});
 $("settings").onsubmit=task(async()=>{
+  if(state.setupPending && !state.connected) return $("connect").click();
+  if(state.setupPending && $("location").hidden) return;
   const draft={};
   for(const id of fields) {
     const el=$(id);
     draft[id]=el.type==="checkbox"?el.checked:el.type==="number"?el.valueAsNumber:el.value.trim();
   }
   if(state.connected && draft.client!==state.settings.client && !confirm("Changing the Client ID disconnects your Spotify account. Continue?")) return;
-  state=await api("save",draft);
+  state=await api("save",{...draft,finishSetup:state.setupPending});
   fill();
   if(!state.connected) {
     const {url}=await api("connect",{});

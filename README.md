@@ -6,6 +6,11 @@
 </p>
 
 <p align="center">
+  <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/spyisme/spotify-azan-cloudflare"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare"></a><br>
+  $0/month on Cloudflare Free · Spotify Premium required · <a href="cloudflare/README.md#cloudflare-free-plan-usage">See estimated usage</a>
+</p>
+
+<p align="center">
   <img src="docs/screenshots/modes.png" width="32.8%" alt="Choose Local or Connected mode">
   <img src="docs/screenshots/home.png" width="34.61%" alt="Next prayer and countdown">
   <img src="docs/screenshots/settings.png" width="29.6%" alt="Location, prayer timing and account settings">
@@ -22,11 +27,11 @@ Close the window to keep Spotify Azan running in the tray. Change modes or timin
 
 ## Cloudflare · Serverless (Premium only)
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/spyisme/spotify-azan-cloudflare)
+**Expected Cloudflare cost is $0/month.** With five daily prayers and ten dashboard visits, one installation should use about 0.05% of your daily Worker requests and 0.03% of your D1 writes. With auto-resume enabled, estimated D1 writes rise to 0.12%. [See the full breakdown](cloudflare/README.md#cloudflare-free-plan-usage).
 
 1. Deploy with `npm run deploy` and open your Worker URL.
-2. Sign in through Cloudflare and connect Spotify in **Settings**. By default, all members of your Cloudflare account can control playback. [Restrict access](cloudflare/README.md#first-setup) on shared accounts.
-3. Turn on **Enable scheduling** and save. Check **Activity** for recent events.
+2. Sign in through Cloudflare and follow the Spotify setup steps. By default, all members of your Cloudflare account can control playback. [Restrict access](cloudflare/README.md#first-setup) on shared accounts.
+3. Check your player, confirm your location and select **Finish setup**. Scheduling is checked by default. Home shows the next prayer.
 
 **Manual resume is the default.** Optional auto-resume checks the Spotify device once a minute. It cannot detect unplugged headphones, so music could resume on speakers. [Setup and limitations](cloudflare/README.md)
 

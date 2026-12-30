@@ -42,8 +42,12 @@ async function exclusive(db, task) {
   finally { await commit(true); }
 }
 
+// Older installations with a saved Client ID already used the settings page.
+const needsSetup = state => state.setupPending ?? !state.settings.client;
+const validClient = id => typeof id==="string" && /^[a-zA-Z0-9]{32}$/.test(id);
+
 function view(s) {
-  return {settings:s.settings, connected:!!s.credentials, logs:s.logs, lastTick:s.lastTick,
+  return {settings:s.settings, setupPending:needsSetup(s), connected:!!s.credentials, logs:s.logs, lastTick:s.lastTick,
     pending:s.ticket?.end || null, times:Object.values(s.days).flat().sort((a,b)=>a.at-b.at)};
 }
 
@@ -51,7 +55,7 @@ function validate(data) {
   const s = Object.fromEntries(Object.keys(defaults).map(k=>[k,data[k]]));
   if (typeof s.country!=="string" || !Object.hasOwn(zones,s.country) || !zones[s.country].includes(s.zone) ||
       typeof s.city!=="string" || !s.city.trim() || s.city.length>100 ||
-      typeof s.client!=="string" || !/^[a-zA-Z0-9]{32}$/.test(s.client) ||
+      !validClient(s.client) ||
       ![s.before,s.after,s.method].every(n=>Number.isInteger(n) && n>=0 && n<=99) ||
       s.before+s.after<1 || typeof s.resume!=="boolean" || typeof s.enabled!=="boolean") return null;
   s.city = s.city.trim();
@@ -121,7 +125,7 @@ async function handle(req,env,email) {
         state.testPause = null;
         cancel(state,"Spotify reconnected");
         state.settings.enabled = false;
-        log(state,"Spotify connected. Enable scheduling when ready.");
+        log(state,needsSetup(state)?"Spotify connected. Finish setup to start scheduling.":"Spotify connected. Enable scheduling when ready.");
       } catch {
         status = "failed";
         log(state,"Spotify sign-in failed or expired. Try again.");
@@ -140,6 +144,12 @@ async function handle(req,env,email) {
       state.settings.enabled = false;
       log(state,"Disconnected Spotify and removed the saved authorization.");
     } else if (path==="/api/connect") {
+      if (data.client!==undefined) {
+        if (!needsSetup(state) || state.credentials) return fail("Refresh the page to see your current settings.",409);
+        if (!validClient(data.client)) return fail("Enter a valid Spotify Client ID.");
+        state.setupPending = true;
+        state.settings.client = data.client;
+      }
       if (!state.settings.client) return fail("Save your Client ID first.");
       const nonce=random();
       return reply({url:await begin(state,url.origin,email+":"+nonce)},200,{"Set-Cookie":pkceCookie(nonce)});
@@ -147,6 +157,8 @@ async function handle(req,env,email) {
       const next = validate(data);
       if (!next) return fail("Check your Client ID, location and timing. The pause must last at least one minute.");
       const prev = state.settings;
+      if (data.finishSetup && (!needsSetup(state) || !state.credentials || next.client!==prev.client))
+        return fail("Setup has changed. Refresh the page to continue.",409);
       if (["city","country","zone","method"].some(k=>next[k]!==prev[k]) ||
           !Object.values(state.days).flat().some(p=>p.at>Date.now())) {
         const draft = {settings:next,days:{}};
@@ -159,6 +171,7 @@ async function handle(req,env,email) {
       cancel(state,"Settings changed");
       state.testPause = null;
       state.settings = next;
+      if (state.credentials) state.setupPending = false;
       log(state,next.enabled ? "Settings saved. Scheduling enabled." : "Settings saved. Scheduling off.");
     }
     return reply(view(state));

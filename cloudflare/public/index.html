@@ -13,7 +13,7 @@
 <header><span class="moon" aria-hidden="true"></span><strong>Spotify Azan</strong><button id="logout" class="plain" hidden>Sign out</button></header>
 <p id="message" role="status"></p>
 <section id="dashboard" hidden>
-<nav aria-label="Dashboard"><button data-tab="home">Home</button><button data-tab="settings">Settings</button><button data-tab="logs">Activity</button></nav>
+<nav id="tabs" aria-label="Dashboard"><button data-tab="home">Home</button><button data-tab="settings">Settings</button><button data-tab="logs">Activity</button></nav>
 <section id="home">
   <div class="sky">
     <p id="place"></p><small>Next prayer</small>
@@ -23,16 +23,29 @@
   <section class="panel summary"><strong id="status"></strong><p id="policy"></p><p id="last"></p><button id="setup">Open settings</button></section>
 </section>
 <form id="settings" hidden>
-  <section class="panel">
+  <div id="steps" hidden aria-label="Setup progress">
+    <span>1 · Spotify</span><span>2 · Player</span><span>3 · Location</span>
+  </div>
+  <section class="panel" id="spotify">
     <small>01 · Spotify Premium</small><h2 id="account">Connect Spotify</h2>
     <div id="guide">
       <p>Create an app in the <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify Developer Dashboard ↗</a>. Select Web API and add this exact redirect URI.</p>
       <div class="copy"><input id="redirect" aria-label="Redirect URI" readonly><button type="button" id="copy">Copy</button></div>
+      <p>Save the app, then open its settings and copy the Client ID. Keep the Client Secret private.</p>
     </div>
     <label>Client ID<input id="client" required maxlength="32" pattern="[a-zA-Z0-9]{32}" placeholder="Paste your Spotify Client ID" autocomplete="off"></label>
     <button type="button" id="disconnect" hidden>Disconnect Spotify</button>
+    <div id="authorize" hidden>
+      <p>On Spotify’s page, sign in with your Premium account and approve playback access. You’ll return here to check your player.</p>
+      <button type="button" class="primary" id="connect">Connect Spotify</button>
+    </div>
   </section>
   <section id="tests" class="panel" hidden>
+    <div id="playerGuide" hidden>
+      <small>Spotify connected</small><h2>Check your player</h2>
+      <p>Spotify Azan follows your active Spotify device. Play something on your phone, computer or speaker, then check playback. You can also continue and test later in Settings.</p>
+    </div>
+    <div id="live">
     <small>Live controls</small><h2>Test playback</h2>
     <p>Start Spotify first. Test resume works for two minutes after a test pause, on the same device only. Headphone changes can’t be detected.</p>
     <div class="grid">
@@ -40,23 +53,27 @@
       <button type="button" data-test="resume">Test resume</button>
     </div>
     <button type="button" class="primary" data-test="cycle">Pause for 5 seconds, then resume</button>
-    <button type="button" class="plain" id="check">Check playback</button>
+    </div>
+    <button type="button" id="check">Check playback</button>
     <p id="testResult" role="status"></p>
   </section>
-  <section class="panel">
+  <button class="primary" type="button" id="continue" hidden>Continue to location</button>
+  <section class="panel" id="location">
     <small>02 · Prayer times</small><h2>Your location</h2>
     <div class="grid"><label>Country<select id="country"></select></label><label>City<input id="city" required maxlength="100"></label></div>
     <label>Time zone<select id="zone" required></select></label>
     <label>Calculation method <a href="https://aladhan.com/calculation-methods" target="_blank" rel="noopener">AlAdhan method ID ↗</a><input type="number" id="method" min="0" max="99" required></label>
     <div class="grid"><label>Minutes before<input type="number" id="before" min="0" max="99" required></label><label>Minutes after<input type="number" id="after" min="0" max="99" required></label></div>
   </section>
-  <section class="panel">
+  <section class="panel" id="playback">
     <small>03 · Playback</small><h2>Prayer break</h2>
     <label class="choice"><input type="checkbox" id="enabled">Enable scheduling</label>
+    <p id="scheduleGuide" hidden>Scheduling pauses Spotify around each prayer using your city and time zone.</p>
     <p id="hint">Connect Spotify first, then enable scheduling.</p>
     <label class="choice"><input type="checkbox" id="resume">Auto-resume on the same Spotify device</label>
     <p class="warning">Cloudflare cannot detect unplugged headphones or a Bluetooth disconnect. Music could resume on speakers. Leave this off to resume manually.</p>
     <button class="primary" id="save">Save and connect Spotify</button>
+    <button class="plain" type="button" id="back" hidden>Back to player</button>
   </section>
 </form>
 <section id="logs" class="panel" hidden><small>Activity</small><h2>Recent checks and changes</h2><p>Last 50 events in your selected time zone.</p><ol id="events"></ol><button id="refresh">Refresh</button></section>

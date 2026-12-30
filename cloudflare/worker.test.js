@@ -73,6 +73,23 @@ test("token encryption is independent of the Access identity",async t=>{
   assert.equal(await clock.tokenKey(),env.TOKEN_KEY);
 });
 
+test("first connection needs only a Client ID and can retry after denial",async t=>{
+  const {call}=setup(t);
+  const status=async()=> (await call("/api/status")).json();
+  assert.equal((await status()).setupPending,true);
+  assert.equal((await call("/api/connect",{client:"bad"})).status,400);
+  const client="b".repeat(32);
+  const {url}=await (await call("/api/connect",{client})).json();
+  assert.equal(new URL(url).searchParams.get("client_id"),client);
+  assert.equal((await call("/callback?error=access_denied")).headers.get("location"),"/?spotify=failed");
+  const pending=await status();
+  assert.equal(pending.settings.client,client);
+  assert.ok(pending.setupPending && !pending.connected && !pending.settings.enabled);
+  assert.deepEqual(pending.times,[]);
+  assert.equal((await call("/api/save",{...defaults,client,finishSetup:true})).status,409);
+  assert.equal((await call("/api/connect",{client:"c".repeat(32)})).status,200);
+});
+
 test("one-owner setup, callback, schedule check and disconnect",async t=>{
   const {call,env,clock,storage,sql}=setup(t);
   const client="a".repeat(32);
@@ -99,10 +116,7 @@ test("one-owner setup, callback, schedule check and disconnect",async t=>{
     return new Response(null,{status:204});
   });
   const settings={...defaults,enabled:true,client};
-  const saved=await (await call("/api/save",settings)).json();
-  assert.equal(saved.settings.enabled,false);
-  assert.equal(saved.times.length,10);
-  const begin=await (await call("/api/connect",{})).json();
+  const begin=await (await call("/api/connect",{client})).json();
   const query=new URL(begin.url).searchParams;
   assert.equal(query.get("code_challenge_method"),"S256");
   assert.equal(query.get("client_id"),client);
@@ -110,9 +124,14 @@ test("one-owner setup, callback, schedule check and disconnect",async t=>{
   assert.equal((await call(callback)).headers.get("location"),"/?spotify=connected");
   assert.match((await (await call("/api/check",{})).json()).result,/No active playback/);
   assert.equal(reads,1);
-  assert.equal((await (await call("/api/status")).json()).settings.enabled,false);
+  const pending=await (await call("/api/status")).json();
+  assert.ok(pending.setupPending && pending.connected && !pending.settings.enabled);
+  assert.equal(storage.at,undefined);
   assert.equal((await call(callback)).headers.get("location"),"/?spotify=failed");
-  const enabled=await (await call("/api/save",settings)).json();
+  const enabled=await (await call("/api/save",{...settings,finishSetup:true})).json();
+  assert.equal(enabled.times.length,10);
+  assert.equal(enabled.setupPending,false);
+  assert.equal((await call("/api/connect",{client})).status,409);
   assert.ok(enabled.settings.enabled && enabled.connected);
   assert.ok(!JSON.stringify(enabled).includes("credentials"));
   const raw=sql.prepare("SELECT data FROM app").get().data;
@@ -137,5 +156,9 @@ test("one-owner setup, callback, schedule check and disconnect",async t=>{
   const disconnected=await (await call("/api/disconnect",{})).json();
   assert.equal(storage.at,null);
   assert.ok(!disconnected.connected && !disconnected.settings.enabled);
+  assert.equal(disconnected.setupPending,false);
+  const saved=await (await call("/api/save",settings)).json();
+  assert.equal(saved.settings.enabled,false);
+  assert.equal((await call("/api/connect",{})).status,200);
   assert.equal(JSON.parse(sql.prepare("SELECT data FROM app").get().data).credentials,null);
 });

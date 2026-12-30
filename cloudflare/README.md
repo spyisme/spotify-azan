@@ -4,13 +4,30 @@ One deployment serves one Spotify Premium account. The scheduler runs even when 
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/spyisme/spotify-azan-cloudflare)
 
+## Cloudflare Free plan usage
+
+**Expected Cloudflare cost is $0/month** for one personal deployment on the Free plan. You still need Spotify Premium. Your deployment shares quotas with other projects on your Cloudflare account. People who deploy on their own accounts use their own quotas.
+
+These daily estimates assume five prayers, the default timing, Spotify playing at every pause, and ten brief dashboard visits. The auto-resume estimate includes all six follow-up checks per prayer.
+
+| Resource | Free allowance per day | Manual resume (default) | Auto-resume on |
+|---|---:|---:|---:|
+| [Worker requests](https://developers.cloudflare.com/workers/platform/limits/) | 100,000 | 50 (0.05%) | 50 (0.05%) |
+| [Durable Object requests](https://developers.cloudflare.com/durable-objects/platform/pricing/) | 100,000 | 20 (0.02%) | 50 (0.05%) |
+| Durable Object storage writes | 100,000 | 20 (0.02%) | 80 (0.08%) |
+| [D1 rows written](https://developers.cloudflare.com/d1/platform/pricing/) | 100,000 | 30 (0.03%) | 120 (0.12%) |
+| D1 rows read | 5,000,000 | 70 (0.0014%) | 220 (0.0044%) |
+
+These figures are estimates from the code. Setup, playback tests, retries and extra dashboard visits can increase usage. If your account reaches a Free plan limit, scheduled pauses may stop working until the quota resets.
+
 ## First setup
 
 1. Click **Deploy to Cloudflare**. Keep `npm run deploy` as the deploy command. It tries to protect this Worker with Cloudflare Access.
 2. Open the Worker URL. Sign in or follow **Finish securing your dashboard**. The defaults are **All traffic**, **Cloudflare account** and **7 days**. On shared accounts, choose an email-only policy for personal use.
-3. In **Settings**, copy the redirect URI. Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), choose **Web API** and add that exact URI. It ends with `/callback`.
-4. Paste the Client ID, choose your location, check the calculation method and select **Save and connect Spotify**. Approve access in Spotify. No Client Secret or pairing code is needed.
-5. Enable scheduling and save. Home shows the next scheduled check. If upgrading from the minute-by-minute scheduler, open Home once after deploying to start the clock.
+3. On the Spotify step, copy the redirect URI. Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), choose **Web API** and add that exact URI. It ends with `/callback`.
+4. Paste the Client ID and select **Connect Spotify**. Approve access on Spotify’s page. No Client Secret or pairing code is needed.
+5. Back in the Worker, optionally check playback on your active device. Select **Continue to location** and confirm your city, time zone and calculation method.
+6. Scheduling is checked by default and auto-resume is off. Select **Finish setup** to save your choices and open Home. If upgrading from the minute-by-minute scheduler, open Home once after deploying to start the clock.
 
 The dashboard stays locked without Cloudflare Access. Anyone allowed by the policy can manage playback. To restrict a shared policy further, set the Worker variable `ACCESS_EMAIL` to your own email.
 

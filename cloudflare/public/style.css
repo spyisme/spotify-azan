@@ -9,6 +9,11 @@ header button{margin-left:auto}
 nav{padding:5px;background:#162b30;border-radius:16px;margin:16px 0;gap:4px}
 nav button{flex:1;background:none;color:var(--muted);padding:10px 4px}
 nav [aria-current=true]{background:#29454a;color:white}
+#steps{display:flex;gap:8px;margin:22px 0;color:var(--muted);font-size:14px;font-weight:600}
+#steps span{flex:1;border-bottom:3px solid var(--border);padding-bottom:8px}
+#steps [aria-current=step]{color:var(--green);border-color:currentColor}
+.copy{margin-bottom:14px}
+#testResult:not(:empty){margin:14px 0 0;color:var(--green)}
 .panel,.sky{border-radius:22px;background:#14272c;padding:clamp(18px,5vw,28px);margin-bottom:16px}
 .panel{border:1px solid var(--border)}
 h1,h2,p{margin:0 0 12px}
