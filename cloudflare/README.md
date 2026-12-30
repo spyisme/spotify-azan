@@ -79,6 +79,8 @@ The Worker encrypts webhook settings in D1. Anyone with dashboard access can vie
 
 ## Worker updates
 
+The dashboard checks the published release manifest and reports when a newer Worker build is available.
+
 Open **Settings → Worker updates** to see the installed build and check for a newer release. Opening the dashboard checks the public release manifest at most once a day. **Check now** bypasses the cache. Home shows a notice when a newer build is available.
 
 Automatic installation is optional. Enable it only if you trust the maintainers of [the deployment repository](https://github.com/spyisme/spotify-azan-cloudflare) to publish code that will run with access to your Worker’s data, including Spotify credentials and webhook settings.
