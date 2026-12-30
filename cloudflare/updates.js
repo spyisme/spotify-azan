@@ -36,8 +36,11 @@ export async function updates(clock,{action,hook},request=fetch) {
         const release=await latestRelease(request);
         state.latest=release.version;
         delete state.error;
-      } catch {
-        state.error="Could not check for updates. Try again later.";
+      } catch (error) {
+        const detail=String(error?.message || error).replace(/[\r\n]+/g," ").slice(0,120);
+        state.error="Update check failed: "+detail;
+        state.errorAt=now;
+        console.warn("Spotify Azan update check failed",detail);
       }
       // A misconfigured build command can redeploy the old version indefinitely.
       // Request each release once automatically, then allow an explicit retry.
@@ -50,8 +53,11 @@ export async function updates(clock,{action,hook},request=fetch) {
           if (!res.ok || (await res.json()).success!==true) throw Error();
           state.queued=state.latest;
           state.sent=now;
-        } catch {
-          state.error="Cloudflare could not start the build. Check the deploy hook.";
+        } catch (error) {
+          const detail=String(error?.message || error).replace(/[\r\n]+/g," ").slice(0,120);
+          state.error="Auto-update failed: "+detail;
+          state.errorAt=now;
+          console.warn("Spotify Azan auto-update failed",detail);
         }
       }
       await store.put("updates",state);

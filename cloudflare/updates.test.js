@@ -12,12 +12,12 @@ const release={version:version+1,format:1,sha256:createHash("sha256").update(bun
 test("only accept a matching release bundle from the official mirror",async()=>{
   const request=async (url,options)=>{
     assert.equal(options.redirect,"error");
-    if(url===source+"release.json") return Response.json(release);
-    assert.equal(url,source+"release.js");
+    if(url===source+"release.json?ref=main") return Response.json(release);
+    assert.equal(url,source+"release.js?ref=main");
     return new Response(bundle);
   };
   assert.equal(new TextDecoder().decode(await downloadRelease(request)),bundle);
-  await assert.rejects(downloadRelease(async url=>url.endsWith(".json") ?
+  await assert.rejects(downloadRelease(async url=>url.includes("release.json?") ?
     Response.json(release) : new Response("different")),/checksum/);
   await assert.rejects(downloadRelease(async()=>Response.json({...release,format:2})),/Unsupported/);
 });
@@ -38,7 +38,7 @@ test("update checks are cached and only an opted-in, independent alarm starts a 
     body:JSON.stringify({action,hook:url})
   }),env,ctx);
   t.mock.method(globalThis,"fetch",async (url,options)=>{
-    if(url===source+"release.json"){
+    if(url===source+"release.json?ref=main"){
       checks++;
       if(offline) throw Error("offline");
       return Response.json(release);
