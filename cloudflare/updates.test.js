@@ -11,7 +11,7 @@ const release={version:version+1,format:1,sha256:createHash("sha256").update(bun
 
 test("only accept a matching release bundle from the official mirror",async()=>{
   const request=async (url,options)=>{
-    assert.equal(options.redirect,"error");
+    assert.equal(options.redirect,"manual");
     if(url===source+"release.json?ref=main") return Response.json(release);
     assert.equal(url,source+"release.js?ref=main");
     return new Response(bundle);
@@ -45,7 +45,7 @@ test("update checks are cached and only an opted-in, independent alarm starts a 
     }
     assert.equal(url,hook);
     assert.equal(options.method,"POST");
-    assert.equal(options.redirect,"error");
+    assert.equal(options.redirect,"manual");
     builds++;
     return Response.json({success:true});
   });

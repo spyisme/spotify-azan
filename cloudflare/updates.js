@@ -49,7 +49,8 @@ export async function updates(clock,{action,hook},request=fetch) {
           (state.queued!==state.latest || retry)) {
         try {
           const url=await open(state.hook,await clock.tokenKey());
-          const res=await request(url,{method:"POST",redirect:"error",signal:AbortSignal.timeout(7000)});
+          const res=await request(url,{method:"POST",redirect:"manual",signal:AbortSignal.timeout(7000)});
+          if (res.status>=300 && res.status<400) throw Error("Deploy hook redirected");
           if (!res.ok || (await res.json()).success!==true) throw Error();
           state.queued=state.latest;
           state.sent=now;
