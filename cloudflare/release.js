@@ -1,17 +1,14 @@
 import {version} from "./version.js";
 
 // The refs form is GitHub's canonical raw URL and avoids a redirect in Workers.
-export const source="https://api.github.com/repos/spyisme/spotify-azan-cloudflare/contents/";
-const headers={"Accept":"application/vnd.github+json","User-Agent":"spotify-azan-update-check"};
-function decodeContent(data) {
-  if (data?.encoding!=="base64" || typeof data.content!=="string") throw Error("Invalid GitHub release response");
-  return Uint8Array.from(atob(data.content.replace(/\s/g,"")),c=>c.charCodeAt(0));
-}
+export const source="https://raw.githubusercontent.com/spyisme/spotify-azan-cloudflare/refs/heads/main/";
+const headers={"User-Agent":"spotify-azan-update-check"};
 async function githubFile(request,name,timeout) {
-  const response=await request(source+name+"?ref=main",{headers,redirect:"manual",signal:AbortSignal.timeout(timeout)});
-  if (response.status>=300 && response.status<400) throw Error("Release URL redirected");
+  const response=await request(source+name,{headers,redirect:"follow",signal:AbortSignal.timeout(timeout)});
   if (!response.ok) throw Error("GitHub release file unavailable");
-  return decodeContent(await response.json());
+  if (response.url && new URL(response.url).hostname!=="raw.githubusercontent.com")
+    throw Error("Release URL left GitHub raw host");
+  return new Uint8Array(await response.arrayBuffer());
 }
 
 export async function latestRelease(request=fetch) {

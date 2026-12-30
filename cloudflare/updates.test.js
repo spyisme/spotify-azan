@@ -8,19 +8,18 @@ import worker,{PrayerClock} from "./worker.js";
 const hook="https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/private-test";
 const bundle="export default {};";
 const release={version:version+1,format:1,sha256:createHash("sha256").update(bundle).digest("hex")};
-const file=bytes=>JSON.stringify({encoding:"base64",content:Buffer.from(bytes).toString("base64")});
 
 test("only accept a matching release bundle from the official mirror",async()=>{
   const request=async (url,options)=>{
-    assert.equal(options.redirect,"manual");
-    if(url===source+"release.json?ref=main") return new Response(file(JSON.stringify(release)));
-    assert.equal(url,source+"release.js?ref=main");
-    return new Response(file(bundle));
+    assert.equal(options.redirect,"follow");
+    if(url===source+"release.json") return new Response(JSON.stringify(release));
+    assert.equal(url,source+"release.js");
+    return new Response(bundle);
   };
   assert.equal(new TextDecoder().decode(await downloadRelease(request)),bundle);
-  await assert.rejects(downloadRelease(async url=>url.includes("release.json?") ?
-    new Response(file(JSON.stringify(release))) : new Response(file("different"))),/checksum/);
-  await assert.rejects(downloadRelease(async()=>new Response(file(JSON.stringify({...release,format:2})))),/Unsupported/);
+  await assert.rejects(downloadRelease(async url=>url.endsWith("release.json") ?
+    new Response(JSON.stringify(release)) : new Response("different")),/checksum/);
+  await assert.rejects(downloadRelease(async()=>new Response(JSON.stringify({...release,format:2}))),/Unsupported/);
 });
 
 test("update checks are cached and only an opted-in, independent alarm starts a build",async t=>{
@@ -39,10 +38,10 @@ test("update checks are cached and only an opted-in, independent alarm starts a 
     body:JSON.stringify({action,hook:url})
   }),env,ctx);
   t.mock.method(globalThis,"fetch",async (url,options)=>{
-    if(url===source+"release.json?ref=main"){
+    if(url===source+"release.json"){
       checks++;
       if(offline) throw Error("offline");
-      return new Response(file(JSON.stringify(release)));
+      return new Response(JSON.stringify(release));
     }
     assert.equal(url,hook);
     assert.equal(options.method,"POST");
@@ -80,3 +79,4 @@ test("update checks are cached and only an opted-in, independent alarm starts a 
   assert.equal(storage.at,null);
   assert.equal(storage.updates.hook,undefined);
 });
+
