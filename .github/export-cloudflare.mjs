@@ -17,4 +17,4 @@ writeFileSync(worker,readFileSync(worker,"utf8").replace("../windows/zones.json"
 writeFileSync(join(out,".gitignore"),"node_modules/\n.wrangler/\n.dev.vars*\n.env*\n");
 const readme=readFileSync("cloudflare/README.md","utf8");
 writeFileSync(join(out,"README.md"),readme+
-  "\n---\n\nAutomatically synced from [Spotify Azan](https://github.com/spyisme/spotify-azan). Please submit changes and issues there.\n");
+  "\n---\n\nGenerated from [Spotify Azan](https://github.com/spyisme/spotify-azan). Please submit changes and issues there.\n");

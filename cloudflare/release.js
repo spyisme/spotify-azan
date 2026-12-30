@@ -1,7 +1,7 @@
 import {version} from "./version.js";
 
 // The refs form is GitHub's canonical raw URL and avoids a redirect in Workers.
-export const source="https://raw.githubusercontent.com/spyisme/spotify-azan-cloudflare/refs/heads/main/";
+export const source="https://raw.githubusercontent.com/spyisme/spotify-azan/refs/heads/main/cloudflare/";
 const headers={"User-Agent":"spotify-azan-update-check"};
 async function githubFile(request,name,timeout) {
   const response=await request(source+name,{headers,redirect:"follow",signal:AbortSignal.timeout(timeout)});

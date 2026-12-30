@@ -2,7 +2,7 @@
 
 One deployment serves one Spotify Premium account. The scheduler runs even when the browser is closed. Don't run another scheduler for the same account at the same time.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/spyisme/spotify-azan-cloudflare)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/spyisme/spotify-azan)
 
 ## Cloudflare Free plan usage
 
@@ -83,7 +83,7 @@ The dashboard checks the published release manifest and reports when a newer Wor
 
 Open **Settings → Worker updates** to see the installed build and check for a newer release. Opening the dashboard checks the public release manifest at most once a day. **Check now** bypasses the cache. Home shows a notice when a newer build is available.
 
-Automatic installation is optional. Enable it only if you trust the maintainers of [the deployment repository](https://github.com/spyisme/spotify-azan-cloudflare) to publish code that will run with access to your Worker’s data, including Spotify credentials and webhook settings.
+Automatic installation is optional. Enable it only if you trust the maintainers of [the deployment repository](https://github.com/spyisme/spotify-azan) to publish code that will run with access to your Worker’s data, including Spotify credentials and webhook settings.
 
 1. In Cloudflare, open your existing Worker and go to **Settings → Builds**. A Git-connected production branch is required.
 2. Change the deploy command to `npm run deploy:latest`. This uses your local Wrangler configuration, Worker name, database and Durable Object bindings. It downloads the published bundle and checks its SHA-256 digest against the release manifest. Your Git files stay unchanged. Custom edits to the Worker code will no longer run.

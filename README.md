@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/spyisme/spotify-azan-cloudflare"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare"></a><br>
+  <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/spyisme/spotify-azan"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare"></a><br>
   $0/month on Cloudflare Free · Spotify Premium required · <a href="cloudflare/README.md#cloudflare-free-plan-usage">See estimated usage</a>
 </p>
 
