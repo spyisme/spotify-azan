@@ -1,6 +1,7 @@
 import {version} from "./version.js";
 
-export const source="https://raw.githubusercontent.com/spyisme/spotify-azan-cloudflare/main/";
+// The refs form is GitHub's canonical raw URL and avoids a redirect in Workers.
+export const source="https://raw.githubusercontent.com/spyisme/spotify-azan-cloudflare/refs/heads/main/";
 
 export async function latestRelease(request=fetch) {
   const response=await request(source+"release.json",{redirect:"error",signal:AbortSignal.timeout(7000)});
