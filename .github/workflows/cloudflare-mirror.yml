@@ -16,12 +16,12 @@ permissions:
   contents: read
 concurrency:
   group: cloudflare-mirror
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   sync:
     if: github.repository == 'spyisme/spotify-azan' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
