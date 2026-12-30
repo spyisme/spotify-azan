@@ -35,9 +35,13 @@ jobs:
         run: |
           node .github/export-cloudflare.mjs "$RUNNER_TEMP/mirror"
           cd "$RUNNER_TEMP/mirror"
+          echo "export const version = $GITHUB_RUN_NUMBER;" > cloudflare/version.js
           npm ci --ignore-scripts
           npm test
           npm run deploy -- --dry-run
+          node cloudflare/package-release.js
+          cp release.js "$RUNNER_TEMP/release.js"
+          npm run deploy -- "$RUNNER_TEMP/release.js" --config wrangler.jsonc --no-bundle --keep-vars --dry-run
       - name: Publish verified files
         env:
           DEPLOY_KEY: ${{ secrets.CF_MIRROR_SSH_KEY }}

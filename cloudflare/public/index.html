@@ -13,8 +13,9 @@
 <header><span class="moon" aria-hidden="true"></span><strong>Spotify Azan</strong><button id="logout" class="plain" hidden>Sign out</button></header>
 <p id="message" role="status"></p>
 <section id="dashboard" hidden>
-<nav id="tabs" aria-label="Dashboard"><button data-tab="home">Home</button><button data-tab="settings">Settings</button><button data-tab="logs">Activity</button></nav>
+<nav id="tabs" aria-label="Dashboard"><button data-tab="home">Home</button><button data-tab="settings">Settings</button><button data-tab="webhooks">Webhooks</button><button data-tab="logs">Activity</button></nav>
 <section id="home">
+  <button class="updateNotice" id="updateNotice" hidden></button>
   <div class="sky">
     <p id="place"></p><small>Next prayer</small>
     <h1 id="prayer"></h1><div id="clock"></div><p id="when"></p>
@@ -22,7 +23,8 @@
   </div>
   <section class="panel summary"><strong id="status"></strong><p id="policy"></p><p id="last"></p><button id="setup">Open settings</button></section>
 </section>
-<form id="settings" hidden>
+<section id="settings" hidden>
+<form id="preferences">
   <div id="steps" hidden aria-label="Setup progress">
     <span>1 · Spotify</span><span>2 · Player</span><span>3 · Location</span>
   </div>
@@ -75,6 +77,67 @@
     <button class="primary" id="save">Save and connect Spotify</button>
     <button class="plain" type="button" id="back" hidden>Back to player</button>
   </section>
+</form>
+<section id="updates" class="panel" hidden>
+  <small>Worker updates</small>
+  <h2 id="updateTitle">Checking for updates…</h2>
+  <p id="updateInfo" role="status"></p>
+  <div class="copy">
+    <button id="updateCheck">Check now</button>
+    <button id="updateInstall" hidden>Update now</button>
+  </div>
+  <p id="updateMode"></p>
+  <button id="updateDisable" hidden>Turn off auto-update</button>
+  <details id="updateSetup">
+    <summary>Set up auto-update</summary>
+    <p>Only enable this if you trust future code from <a href="https://github.com/spyisme/spotify-azan-cloudflare" target="_blank" rel="noopener">Spotify Azan</a> to run with your Worker’s data and permissions.</p>
+    <ol>
+      <li>1. Open your Worker in <a href="https://dash.cloudflare.com/" target="_blank" rel="noopener">Cloudflare</a> under Settings → Builds.</li>
+      <li>2. Set the deploy command to <code>npm run deploy:latest</code> and save. Every build will now use the latest published Worker.</li>
+      <li>3. Create a deploy hook for the production branch and paste its URL below.</li>
+    </ol>
+    <label>Cloudflare deploy hook<input type="password" id="updateHook" autocomplete="off" placeholder="https://api.cloudflare.com/…"></label>
+    <button class="primary" id="updateEnable">Enable auto-update</button>
+  </details>
+  <p id="updateFeedback" class="warning" role="status"></p>
+</section>
+</section>
+<form id="webhooks" class="panel" hidden autocomplete="off">
+  <small id="hookStatus">Notifications</small>
+  <h2>Spotify pause alerts</h2>
+  <p>Send a message when Spotify accepts a scheduled pause. Times use your saved prayer time zone.</p>
+  <fieldset id="hookFields" disabled>
+    <label>Destination
+      <select id="hookType"><option value="discord">Discord</option><option value="custom">Custom request</option></select>
+    </label>
+    <label>Webhook URL
+      <input id="hookUrl" type="url" required maxlength="2048" spellcheck="false" placeholder="https://discord.com/api/webhooks/…">
+    </label>
+    <div id="hookDiscord">
+      <p>Copy the webhook URL from your Discord channel’s Integrations settings.</p>
+      <p class="sample">Spotify paused for Maghrib Azan (17:12).</p>
+    </div>
+    <div id="hookCustom" hidden>
+      <label>Method<select id="hookMethod"><option>POST</option><option>PUT</option><option>PATCH</option></select></label>
+      <label>Headers (optional)
+        <textarea id="hookHeaders" rows="2" maxlength="4096" spellcheck="false" placeholder="Authorization: Bearer …"></textarea>
+      </label>
+      <p>One header per line. Content-Type defaults to application/json.</p>
+      <label>Request body
+        <textarea id="hookBody" rows="4" maxlength="8192" spellcheck="false">{
+  "message": "{message}"
+}</textarea>
+      </label>
+      <p>Use {message} for the full alert, or combine {prayer}, {time}, {zone} and {test}. For plain text, add the header <code>Content-Type: text/plain</code>.</p>
+    </div>
+    <p>Send a test with the details above before saving. This won’t pause Spotify.</p>
+    <div class="copy">
+      <button id="hookTest" type="button">Send test</button>
+      <button id="hookRemove" type="button" class="plain warning" hidden>Remove webhook</button>
+    </div>
+    <button class="primary">Save webhook</button>
+  </fieldset>
+  <p id="hookResult" role="status"></p>
 </form>
 <section id="logs" class="panel" hidden><small>Activity</small><h2>Recent checks and changes</h2><p>Last 50 events in your selected time zone.</p><ol id="events"></ol><button id="refresh">Refresh</button></section>
 </section>

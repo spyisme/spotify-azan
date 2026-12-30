@@ -1,0 +1,24 @@
+import {version} from "./version.js";
+
+export const source="https://raw.githubusercontent.com/spyisme/spotify-azan-cloudflare/main/";
+
+export async function latestRelease(request=fetch) {
+  const response=await request(source+"release.json",{redirect:"error",signal:AbortSignal.timeout(7000)});
+  if (!response.ok) throw Error("Release unavailable");
+  const release=await response.json();
+  if (release.format!==1 || !Number.isSafeInteger(release.version) || release.version<1 ||
+      !/^[a-f0-9]{64}$/.test(release.sha256)) throw Error("Unsupported release");
+  return release;
+}
+
+export async function downloadRelease(request=fetch) {
+  const release=await latestRelease(request);
+  if (release.version<version) throw Error("Refusing to install an older release");
+  const response=await request(source+"release.js",{redirect:"error",signal:AbortSignal.timeout(15000)});
+  if (!response.ok) throw Error("Worker download failed");
+  const bytes=await response.arrayBuffer();
+  const digest=await crypto.subtle.digest("SHA-256",bytes);
+  const hex=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,"0")).join("");
+  if (hex!==release.sha256) throw Error("Worker checksum mismatch. Retry after the release finishes publishing.");
+  return new Uint8Array(bytes);
+}

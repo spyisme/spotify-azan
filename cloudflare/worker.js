@@ -1,6 +1,8 @@
 import zones from "../windows/zones.json" with {type:"json"};
 import {defaults, loadDay, nextWake, refreshDays, tick, log, cancel, activeDevice} from "./schedule.js";
-import {begin, complete, random, spotify, SpotifyError} from "./spotify.js";
+import {begin, complete, random, spotify, SpotifyError, open, seal} from "./spotify.js";
+import {validateWebhook, sendWebhook} from "./webhook.js";
+import {updates} from "./updates.js";
 import {playbackTest} from "./playback-test.js";
 import {accessPage} from "./access-page.js";
 
@@ -81,6 +83,40 @@ async function handle(req,env,email) {
       req.headers.get("Content-Type")!=="application/json")) return fail("Invalid request.",403);
   if (req.method==="GET" && path==="/api/status") return reply(view(await read(env.DB)));
   if (req.method==="GET" && path==="/api/zones") return reply(zones);
+  if (post && path==="/api/updates") {
+    const clock=env.CLOCK.get(env.CLOCK.idFromName("updates"));
+    const result=await clock.fetch(new Request("https://clock.internal/updates",{
+      method:"POST",body:JSON.stringify(await req.json())
+    }));
+    return reply(await result.json(),result.status);
+  }
+  if (post && path==="/api/webhook") {
+    const {action,config}=await req.json();
+    if (action==="load") {
+      const {webhook}=await read(env.DB);
+      return reply({config:webhook ? await open(webhook,await tokenKey()) : null});
+    }
+    if (action==="remove") return exclusive(env.DB,async state=>{
+      delete state.webhook;
+      return reply({result:"Webhook removed."});
+    });
+    const error=validateWebhook(config);
+    if (error) return fail(error);
+    if (action==="test") {
+      const state=await read(env.DB);
+      const prayer=view(state).times.find(p=>p.at>Date.now()) || {name:"Fajr",at:Date.now()};
+      try {
+        const problem=await sendWebhook(config,prayer,state.settings.zone,true);
+        return problem ? fail(problem,502) : reply({result:"Test sent. Spotify playback was unchanged."});
+      } catch { return fail("Could not reach the webhook. Check the URL and try again.",502); }
+    }
+    if (action!=="save") return fail("Unknown webhook action.");
+    const encrypted=await seal(config,await tokenKey());
+    return exclusive(env.DB,async state=>{
+      state.webhook=encrypted;
+      return reply({result:"Webhook saved."});
+    });
+  }
   if (post && path==="/api/test") {
     const {action} = await req.json();
     if (!["pause","resume","cycle"].includes(action)) return fail("Unknown test.");
@@ -206,7 +242,8 @@ export async function runAlarm(env,key) {
     try {
       if (Date.now()>=slot+minute) return cancel(s,"Delayed schedule check");
       if (s.ticket || due(s.settings.before)) {
-        await tick(s,Date.now(),api,commit);
+        const prayer=await tick(s,Date.now(),api,commit);
+        if (prayer && s.webhook) return {prayer,webhook:s.webhook,zone:s.settings.zone};
       } else if (check) {
         await api.player();
         log(s,check.name+" · Spotify check passed.");
@@ -217,6 +254,13 @@ export async function runAlarm(env,key) {
     }
   });
   if (result?.status===409) throw Error("Schedule busy");
+  // Release the lease and persist any resume ticket before contacting the receiver.
+  if (result?.webhook) {
+    let problem;
+    try { problem=await sendWebhook(await open(result.webhook,key),result.prayer,result.zone); }
+    catch { problem="Webhook delivery failed."; }
+    if (problem) await exclusive(env.DB,async state=>log(state,result.prayer.name+" · "+problem));
+  }
 }
 
 // One SQLite-backed Durable Object per installation. D1 remains authoritative.
@@ -249,10 +293,15 @@ export class PrayerClock {
   async fetch(request) {
     return this.ctx.blockConcurrencyWhile(async()=>{
       if (new URL(request.url).pathname==="/token-key") return Response.json(await this.tokenKey());
+      if (new URL(request.url).pathname==="/updates") return updates(this,await request.json());
       return Response.json(await this.arm());
     });
   }
   async alarm() {
+    if (await this.ctx.storage.get("updates")) {
+      await this.ctx.blockConcurrencyWhile(()=>updates(this,{action:"daily"}));
+      return;
+    }
     // Keep a recovery wake-up even if D1 is unavailable beyond platform retries.
     await this.ctx.storage.setAlarm(Date.now()+minute);
     await runAlarm(this.env,await this.tokenKey());

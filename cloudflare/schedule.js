@@ -109,6 +109,7 @@ export async function tick(state, now, api, commit, clock = Date.now) {
     state.ticket = {key:current.key, name:current.name, device, track:player.item?.uri || null,
                     start:now, end, lastSlot:slot};
   }
+  return current;
 }
 
 

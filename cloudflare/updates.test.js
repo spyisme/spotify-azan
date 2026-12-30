@@ -1,0 +1,81 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
+import {downloadRelease,source} from "./release.js";
+import {version} from "./version.js";
+import worker,{PrayerClock} from "./worker.js";
+
+const hook="https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/private-test";
+const bundle="export default {};";
+const release={version:version+1,format:1,sha256:createHash("sha256").update(bundle).digest("hex")};
+
+test("only accept a matching release bundle from the official mirror",async()=>{
+  const request=async (url,options)=>{
+    assert.equal(options.redirect,"error");
+    if(url===source+"release.json") return Response.json(release);
+    assert.equal(url,source+"release.js");
+    return new Response(bundle);
+  };
+  assert.equal(new TextDecoder().decode(await downloadRelease(request)),bundle);
+  await assert.rejects(downloadRelease(async url=>url.endsWith(".json") ?
+    Response.json(release) : new Response("different")),/checksum/);
+  await assert.rejects(downloadRelease(async()=>Response.json({...release,format:2})),/Unsupported/);
+});
+
+test("update checks are cached and only an opted-in, independent alarm starts a build",async t=>{
+  let now=Date.now(), checks=0, builds=0, offline=false;
+  t.mock.method(Date,"now",()=>now);
+  const storage={
+    get(k){return structuredClone(this[k]);},
+    put(k,v){this[k]=structuredClone(v);},
+    setAlarm(at){this.at=at;},deleteAlarm(){this.at=null;}
+  };
+  const clock=new PrayerClock({storage,blockConcurrencyWhile:f=>f()},{});
+  const env={CLOCK:{idFromName(name){assert.equal(name,"updates");return name;},get:()=>clock}};
+  const identity={access:{getIdentity:async()=>({email:"user@example.org"})}};
+  const call=(action,url,ctx=identity)=>worker.fetch(new Request("https://unit.example/api/updates",{
+    method:"POST",headers:{Origin:"https://unit.example","Content-Type":"application/json"},
+    body:JSON.stringify({action,hook:url})
+  }),env,ctx);
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    if(url===source+"release.json"){
+      checks++;
+      if(offline) throw Error("offline");
+      return Response.json(release);
+    }
+    assert.equal(url,hook);
+    assert.equal(options.method,"POST");
+    assert.equal(options.redirect,"error");
+    builds++;
+    return Response.json({success:true});
+  });
+  assert.equal((await call("enable",hook,{})).status,403);
+  assert.equal((await call("enable","https://other.example/")).status,400);
+  assert.equal((await (await call("status")).json()).latest,version+1);
+  await call("status");
+  assert.equal(checks,1);
+  assert.equal((await call("install")).status,400);
+  assert.equal(storage.at,undefined);
+  const enabled=await (await call("enable",hook)).json();
+  assert.equal(enabled.enabled,true);
+  assert.ok(!JSON.stringify([enabled,storage]).includes("private-test"));
+  assert.equal(builds,0);
+  now=storage.at;
+  offline=true;
+  await clock.alarm();
+  assert.equal(builds,0);
+  assert.equal(storage.at,now+86400000);
+  offline=false;
+  now=storage.at;
+  await clock.alarm();
+  assert.equal(builds,1);
+  assert.equal((await (await call("install")).json()).queued,version+1);
+  now=storage.at;
+  await clock.alarm();
+  assert.equal(builds,1);
+  await call("install");
+  assert.equal(builds,2);
+  await call("disable");
+  assert.equal(storage.at,null);
+  assert.equal(storage.updates.hook,undefined);
+});

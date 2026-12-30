@@ -38,7 +38,64 @@ function tab(name) {
     $(button.dataset.tab).hidden = !active;
   }
   window.scrollTo(0,0);
+  if(name==="webhooks" && !hookLoaded) webhook("load");
 }
+let hookLoaded=false, hookBusy=false;
+function hookTypeChanged() {
+  const discord=$("hookType").value==="discord";
+  $("hookDiscord").hidden=!discord;
+  $("hookCustom").hidden=discord;
+  $("hookUrl").placeholder=discord?"https://discord.com/api/webhooks/…":"https://example.com/notify";
+}
+async function webhook(action) {
+  if(hookBusy) return;
+  const form=$("webhooks"), result=$("hookResult");
+  let config;
+  if(action==="test" || action==="save") {
+    if(!form.reportValidity()) return;
+    config={type:$("hookType").value,url:$("hookUrl").value.trim()};
+    if(config.type==="custom") Object.assign(config,{
+      method:$("hookMethod").value,headers:$("hookHeaders").value,body:$("hookBody").value
+    });
+  }
+  hookBusy=$("hookFields").disabled=true;
+  result.classList.remove("warning");
+  result.textContent=action==="test"?"Sending test…":"Please wait…";
+  try {
+    const response=await api("webhook",{action,config});
+    if(action==="load" || action==="remove") {
+      form.reset();
+      config=response.config;
+      if(config) for(const key of ["Type","Url","Method","Headers","Body"]) {
+        const value=config[key.toLowerCase()];
+        if(value!==undefined) $("hook"+key).value=value;
+      }
+      hookTypeChanged();
+      hookLoaded=true;
+    }
+    if(action!=="test") {
+      $("hookStatus").textContent=config ? "Alerts on · "+(config.type==="discord"?"Discord":"Custom") : "Alerts off";
+      $("hookRemove").hidden=!config;
+    }
+    result.textContent=response.result || "";
+  } catch(error) {
+    result.classList.add("warning");
+    result.textContent=error.message;
+  } finally {
+    hookBusy=false;
+    $("hookFields").disabled=!hookLoaded;
+  }
+}
+$("hookType").onchange=()=>{
+  $("hookUrl").value="";
+  hookTypeChanged();
+};
+$("webhooks").oninput=()=>{$("hookResult").textContent="";};
+$("webhooks").onsubmit=event=>{event.preventDefault();webhook("save");};
+$("hookTest").onclick=()=>webhook("test");
+$("hookRemove").onclick=()=>{
+  if(confirm("Stop pause alerts and delete the saved webhook?")) webhook("remove");
+};
 function chooseZone() {
   const list=zones[$("country").value];
   $("zone").replaceChildren(...list.map(z=>new Option(z,z)));
@@ -70,6 +127,7 @@ function fill() {
 }
 
 function showStep(step) {
+  $("updates").hidden=!!step;
   $("tabs").hidden=$("live").hidden=!!step;
   $("steps").hidden=!step;
   Array.from($("steps").children).forEach((el,i)=>{
@@ -135,6 +193,7 @@ async function init() {
   zones ??= await api("zones");
   $("dashboard").hidden=$("logout").hidden=false;
   fill();
+  if(!state.setupPending) updateWorker("status");
   const callback=new URLSearchParams(location.search).get("spotify");
   tab(state.setupPending || !state.connected || callback?"settings":"home");
   if(callback) {
@@ -158,7 +217,7 @@ $("connect").onclick=task(async()=>{
   const {url}=await api("connect",{client:input.value});
   location.assign(url);
 });
-$("settings").onsubmit=task(async()=>{
+$("preferences").onsubmit=task(async()=>{
   if(state.setupPending && !state.connected) return $("connect").click();
   if(state.setupPending && $("location").hidden) return;
   const draft={};
@@ -169,6 +228,7 @@ $("settings").onsubmit=task(async()=>{
   if(state.connected && draft.client!==state.settings.client && !confirm("Changing the Client ID disconnects your Spotify account. Continue?")) return;
   state=await api("save",{...draft,finishSetup:state.setupPending});
   fill();
+  if(!state.setupPending && !$("updateInfo").textContent) updateWorker("status");
   if(!state.connected) {
     const {url}=await api("connect",{});
     location.assign(url);
@@ -176,6 +236,47 @@ $("settings").onsubmit=task(async()=>{
   }
   tab("home");render();
 });
+async function updateWorker(action) {
+  const buttons=document.querySelectorAll("#updates button");
+  buttons.forEach(button=>button.disabled=true);
+  $("updateFeedback").textContent="";
+  try {
+    const data=await api("updates",{action,hook:action==="enable"?$("updateHook").value.trim():undefined});
+    const available=data.latest>data.version;
+    $("updateTitle").textContent=data.queued ? "Build "+data.queued+" requested" :
+      available ? "Build "+data.latest+" available" : data.problem ? "Update check unavailable" :
+      data.latest ? "Up to date" : "Worker updates";
+    $("updateInfo").textContent=(data.version?"Installed build "+data.version:"Local source build")+
+      (data.checked?" · Last checked "+new Date(data.checked).toLocaleString():"");
+    $("updateMode").textContent=data.enabled ?
+      "Auto-update is on. The Worker checks daily, even when this page is closed." :
+      "Auto-update is off. To update manually, run npm run deploy:latest in your deployment repository.";
+    $("updateEnable").textContent=data.enabled?"Replace deploy hook":"Enable auto-update";
+    $("updateSetup").querySelector("summary").textContent=data.enabled?"Change deploy hook":"Set up auto-update";
+    $("updateDisable").hidden=!data.enabled;
+    $("updateInstall").hidden=!data.enabled || !available || data.queued===data.latest;
+    $("updateFeedback").textContent=data.problem || (data.queued ?
+      "Check Cloudflare Builds for progress. Reload after deployment to see the installed version." :
+      action==="disable" ? "Hook removed. Restore npm run deploy in Cloudflare to stop future builds from fetching updates." : "");
+    if(action==="enable" || action==="disable") {
+      $("updateHook").value="";
+      $("updateSetup").open=false;
+    }
+    $("updateNotice").hidden=!available || !!data.queued;
+    $("updateNotice").textContent="Build "+data.latest+" available · View update settings";
+  } catch(error) {
+    $("updateTitle").textContent="Worker updates";
+    $("updateFeedback").textContent=error.message;
+  } finally {
+    buttons.forEach(button=>button.disabled=false);
+  }
+}
+for(const action of ["Check","Install","Enable","Disable"])
+  $("update"+action).onclick=()=>updateWorker(action.toLowerCase());
+$("updateNotice").onclick=()=>{
+  tab("settings");
+  $("updates").scrollIntoView();
+};
 for(const button of document.querySelectorAll("#tests button")) {
   button.onclick=async()=>{
     const action=button.dataset.test;

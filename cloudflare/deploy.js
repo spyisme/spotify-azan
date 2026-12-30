@@ -1,5 +1,6 @@
 import {execFileSync} from "node:child_process";
-import {mkdtempSync, readFileSync, rmSync} from "node:fs";
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {downloadRelease} from "./release.js";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -10,6 +11,12 @@ const args=process.argv.slice(2);
 const dir=mkdtempSync(join(tmpdir(),"azan-deploy-"));
 const output=join(dir,"result.ndjson");
 try {
+  if (args[0]==="--latest") {
+    // Use the local Wrangler and bindings. Never execute upstream build scripts.
+    const bundle=join(dir,"release.js");
+    writeFileSync(bundle,await downloadRelease());
+    args.splice(0,1,bundle,"--config","wrangler.jsonc","--no-bundle","--keep-vars");
+  }
   try {
     execFileSync(process.execPath,[cli,"deploy",...args],{
       stdio:"inherit",env:{...process.env,WRANGLER_OUTPUT_FILE_PATH:output}

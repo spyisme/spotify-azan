@@ -4,10 +4,12 @@
   "type": "module",
   "scripts": {
     "deploy": "node cloudflare/deploy.js",
+    "deploy:latest": "node cloudflare/deploy.js --latest",
     "dev": "wrangler dev --test-scheduled",
     "test": "node --test cloudflare/*.test.js"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
     "wrangler": "4.177.0"
   }
 }

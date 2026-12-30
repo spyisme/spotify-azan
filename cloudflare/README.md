@@ -50,9 +50,49 @@ A missing check, playback change, failed verification, settings change or missed
 - **Home** shows the next prayer, selected time zone's local prayer time and last schedule check.
 - **Settings** controls location, timing, scheduling and optional resume. Disconnecting Spotify removes the stored grant. Signing out of the dashboard leaves scheduling running.
 - **Settings → Test playback** lets you check the current player, pause it, or run a five-second pause and resume. **Test resume** only works within two minutes of **Test pause**. Both resume tests require the same Spotify device and work independently of scheduled auto-resume. Keep headphones connected throughout the test.
+- **Webhooks** sends an optional alert when Spotify accepts a scheduled pause. Playback tests and already paused sessions skip the alert.
 - **Activity** lists the latest 50 events. The Worker never stores device names or tokens in this log.
 
 The Worker stores settings, cached prayer times, pending playback state and the encrypted Spotify grant in D1. New installs generate a private encryption key in the Durable Object. Keep its storage intact. When upgrading, copy your previous encryption secret into the Worker secret `TOKEN_KEY` to retain the Spotify grant, or reconnect Spotify. City, country, time zone and calculation method are sent to AlAdhan for prayer times.
+
+## Pause notifications
+
+Open **Webhooks** and choose **Discord** or **Custom request**. Paste your webhook URL, select **Send test** to try the current form without changing playback, then **Save webhook**. Saving replaces the previous destination. **Remove webhook** turns alerts off and deletes the saved configuration.
+
+Discord receives a message like “Spotify paused for Maghrib Azan (17:12).” The time is the scheduled prayer time in your selected zone, even when Spotify pauses early.
+
+For a custom HTTPS endpoint, choose POST, PUT or PATCH. Enter one header per line, such as `Authorization: Bearer YOUR_TOKEN`. The default content type is JSON. For example, use this body to send the alert and separate prayer details.
+
+```json
+{
+  "text": "{message}",
+  "prayer": "{prayer}",
+  "time": "{time}",
+  "zone": "{zone}",
+  "test": "{test}"
+}
+```
+
+For plain text, set `Content-Type: text/plain` and use `{message}` as the body. Tests prefix the message with `[Test]` and set `{test}` to the string `true`. Scheduled alerts use `false`.
+
+The Worker encrypts webhook settings in D1. Anyone with dashboard access can view them. Only use a trusted endpoint. The Worker makes one delivery attempt with a five-second timeout, skips redirects and records delivery errors in **Activity**.
+
+## Worker updates
+
+Open **Settings → Worker updates** to see the installed build and check for a newer release. Opening the dashboard checks the public release manifest at most once a day. **Check now** bypasses the cache. Home shows a notice when a newer build is available.
+
+Automatic installation is optional. Enable it only if you trust the maintainers of [the deployment repository](https://github.com/spyisme/spotify-azan-cloudflare) to publish code that will run with access to your Worker’s data, including Spotify credentials and webhook settings.
+
+1. In Cloudflare, open your existing Worker and go to **Settings → Builds**. A Git-connected production branch is required.
+2. Change the deploy command to `npm run deploy:latest`. This uses your local Wrangler configuration, Worker name, database and Durable Object bindings. It downloads the published bundle and checks its SHA-256 digest against the release manifest. Your Git files stay unchanged. Custom edits to the Worker code will no longer run.
+3. In **Deploy Hooks**, create a [hook for the production branch](https://developers.cloudflare.com/workers/ci-cd/builds/deploy-hooks/). Treat its URL as a secret.
+4. Paste the URL into **Settings → Worker updates → Set up auto-update** on the Spotify Azan dashboard. Select **Enable auto-update**. The encrypted hook is stored in a separate Durable Object instance. No Cloudflare management token is needed at runtime.
+
+The first check runs after about one minute, then daily even with scheduling off. **Update now** requests a build immediately when a newer version is available. A queued build can still fail. Check the build history in Cloudflare and reload the dashboard after deployment. Each version gets one automatic build request after Cloudflare accepts it. If needed, retry manually after ten minutes.
+
+To stop automatic checks in the background, select **Turn off auto-update**. Restore `npm run deploy` in Cloudflare to build from your own repository again. This can revert the Worker to the code in your repository. Delete the unused hook in Cloudflare.
+
+**Upgrading an older installation** requires one manual update. Copy the new deployment repository's `cloudflare/` directory, `package.json` and `package-lock.json` into your existing deployment repository, keeping your own `wrangler.jsonc` and bindings. Deploy to the same Worker. Future releases requiring binding changes or migrations may still need a manual upgrade.
 
 ## Development
 

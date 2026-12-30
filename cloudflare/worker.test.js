@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import worker, {PrayerClock} from "./worker.js";
 import {defaults,dayAt} from "./schedule.js";
+import {seal} from "./spotify.js";
 
 // Only the D1 transport is mocked. Execute the Worker's SQL in real SQLite.
 function setup(t) {
@@ -41,6 +42,68 @@ function setup(t) {
   }
   return {call,env,sql,clock,storage,ctx};
 }
+
+test("custom webhook tests use the draft, respect headers and never expose receiver responses",async t=>{
+  const {call}=setup(t);
+  const config={type:"custom",url:"https://hooks.example.com/events",method:"PATCH",
+    headers:"Authorization: Bearer secret\nContent-Type: text/plain",body:"{test} {prayer} {zone} {message}"};
+  const requests=[];
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    requests.push({url,...options});
+    return new Response("sensitive",{status:302,headers:{Location:"https://other.example"}});
+  });
+  const send=changes=>call("/api/webhook",{action:"test",config:{...config,...changes}});
+  for(const changes of [{url:"http://hooks.example.com"},{url:"https://127.0.0.1"},{type:"discord"},
+    {headers:"bad"},{headers:"Host: other.example"},{headers:"",body:"invalid JSON"}])
+    assert.equal((await send(changes)).status,400);
+  const response=await send({});
+  assert.equal(response.status,502);
+  assert.deepEqual(await response.json(),{error:"Webhook returned HTTP 302."});
+  assert.equal(requests.length,1);
+  const [request]=requests;
+  assert.equal(request.url,config.url);
+  assert.equal(request.method,"PATCH");
+  assert.equal(request.headers.get("Authorization"),"Bearer secret");
+  assert.equal(request.redirect,"manual");
+  assert.match(request.body,/^true Fajr Africa\/Cairo \[Test\] Spotify paused/);
+  assert.deepEqual(await (await call("/api/webhook",{action:"load"})).json(),{config:null});
+});
+
+test("Discord sends once after an accepted pause and failure leaves the resume ticket intact",async t=>{
+  const {call,sql,clock}=setup(t);
+  const now=Date.parse("2026-12-30T07:59:00Z");
+  t.mock.method(Date,"now",()=>now);
+  const config={type:"discord",url:"https://discord.com/api/webhooks/123/private_token"};
+  const hook=action=>call("/api/webhook",{action,config});
+  assert.equal((await hook("save")).status,200);
+  const read=()=>sql.prepare("SELECT data FROM app").get().data;
+  assert.ok(!read().includes("private_token"));
+  assert.ok(!(await (await call("/api/status")).text()).includes("private_token"));
+  assert.deepEqual(await (await hook("load")).json(),{config});
+  const data=JSON.parse(read());
+  data.settings={...defaults,enabled:true,resume:true};
+  data.credentials=await seal({access:"token",expires:now+3600000},await clock.tokenKey());
+  data.days={"2026-12-30":[{name:"Fajr",at:now+60000,key:"2026-12-30/Fajr"}],"2026-12-31":[]};
+  sql.prepare("UPDATE app SET data=?").run(JSON.stringify(data));
+  const calls=[];
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    calls.push({url,...options});
+    if(url===config.url) throw Error("private_token");
+    if(options.method==="GET") return Response.json({is_playing:true,device:{id:"one",is_active:true,is_restricted:false}});
+    return new Response(null,{status:204});
+  });
+  await clock.alarm();
+  await clock.alarm();
+  assert.deepEqual(calls.map(c=>c.method),["GET","PUT","POST"]);
+  assert.equal(calls[2].url,config.url);
+  assert.equal(JSON.parse(calls[2].body).content,"Spotify paused for Fajr Azan (10:00).");
+  assert.equal(calls[2].headers.get("Authorization"),null);
+  assert.match(JSON.parse(read()).logs[0].message,/Webhook delivery failed/);
+  assert.ok(!read().includes("private_token"));
+  await hook("remove");
+  assert.equal(JSON.parse(read()).ticket.device,"one");
+  assert.equal(JSON.parse(read()).webhook,undefined);
+});
 
 test("Access is mandatory and owner passwords, cookies and raw headers have no authority",async t=>{
   const {call,env,ctx}=setup(t);
