@@ -8,18 +8,19 @@ import worker,{PrayerClock} from "./worker.js";
 const hook="https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/private-test";
 const bundle="export default {};";
 const release={version:version+1,format:1,sha256:createHash("sha256").update(bundle).digest("hex")};
+const file=bytes=>JSON.stringify({encoding:"base64",content:Buffer.from(bytes).toString("base64")});
 
 test("only accept a matching release bundle from the official mirror",async()=>{
   const request=async (url,options)=>{
     assert.equal(options.redirect,"manual");
-    if(url===source+"release.json?ref=main") return Response.json(release);
+    if(url===source+"release.json?ref=main") return new Response(file(JSON.stringify(release)));
     assert.equal(url,source+"release.js?ref=main");
-    return new Response(bundle);
+    return new Response(file(bundle));
   };
   assert.equal(new TextDecoder().decode(await downloadRelease(request)),bundle);
   await assert.rejects(downloadRelease(async url=>url.includes("release.json?") ?
-    Response.json(release) : new Response("different")),/checksum/);
-  await assert.rejects(downloadRelease(async()=>Response.json({...release,format:2})),/Unsupported/);
+    new Response(file(JSON.stringify(release))) : new Response(file("different"))),/checksum/);
+  await assert.rejects(downloadRelease(async()=>new Response(file(JSON.stringify({...release,format:2})))),/Unsupported/);
 });
 
 test("update checks are cached and only an opted-in, independent alarm starts a build",async t=>{
@@ -41,7 +42,7 @@ test("update checks are cached and only an opted-in, independent alarm starts a 
     if(url===source+"release.json?ref=main"){
       checks++;
       if(offline) throw Error("offline");
-      return Response.json(release);
+      return new Response(file(JSON.stringify(release)));
     }
     assert.equal(url,hook);
     assert.equal(options.method,"POST");
