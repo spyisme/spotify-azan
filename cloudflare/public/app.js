@@ -250,7 +250,7 @@ async function updateWorker(action) {
       (data.checked?" · Last checked "+new Date(data.checked).toLocaleString():"");
     $("updateMode").textContent=data.enabled ?
       "Auto-update is on. The Worker checks daily, even when this page is closed." :
-      "Auto-update is off. To update manually, run npm run deploy:latest in your deployment repository.";
+      "Auto-update is off. Check now looks for new builds without installing them. To update manually, run npm run deploy:latest in your deployment repository.";
     $("updateEnable").textContent=data.enabled?"Replace deploy hook":"Enable auto-update";
     $("updateSetup").querySelector("summary").textContent=data.enabled?"Change deploy hook":"Set up auto-update";
     $("updateRestore").hidden=data.enabled || !data.canEnable;
