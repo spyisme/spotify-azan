@@ -93,8 +93,21 @@ test("update checks are cached and only an opted-in, independent alarm starts a 
 });
 
 
-import {automaticBuild,provisionUpdates} from "./provision-updates.js";
+import {automaticBuild,buildBundle,provisionUpdates} from "./provision-updates.js";
 import {updates} from "./updates.js";
+
+test("a stale branch cache retries through the other GitHub URL with checksum validation",async()=>{
+  const stale=()=>Response.json({...release,version:version-1});
+  const alternate=source.replace("/refs/heads/main/","/main/");
+  const bytes=await buildBundle(async url=>{
+    if(url===source+"release.json") return stale();
+    if(url===alternate+"release.json") return Response.json(release);
+    assert.equal(url,alternate+"release.js");
+    return new Response(bundle);
+  });
+  assert.equal(new TextDecoder().decode(bytes),bundle);
+  await assert.rejects(buildBundle(stale),/older release/);
+});
 
 test("only main Workers Builds use automatic deployment",()=>{
   const env={WORKERS_CI:"1",WORKERS_CI_BRANCH:"main"};

@@ -1,3 +1,15 @@
+import {downloadRelease,source} from "./release-client.js";
+
+// Raw branch URLs can have different cache ages just after a release.
+export async function buildBundle(request=fetch) {
+  try {
+    return await downloadRelease(request);
+  } catch {
+    const alternate=source.replace("/refs/heads/main/","/main/");
+    return downloadRelease((url,options)=>request(url.replace(source,alternate),options));
+  }
+}
+
 const secret="AZAN_UPDATE_HOOK";
 const name="Spotify Azan automatic updates";
 

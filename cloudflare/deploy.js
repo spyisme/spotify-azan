@@ -1,11 +1,10 @@
 import {execFileSync} from "node:child_process";
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
-import {downloadRelease} from "./release-client.js";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 import {configureAccess} from "./provision-access.js";
-import {automaticBuild,provisionUpdates} from "./provision-updates.js";
+import {automaticBuild,buildBundle,provisionUpdates} from "./provision-updates.js";
 
 const cli=fileURLToPath(new URL("../node_modules/wrangler/bin/wrangler.js",import.meta.url));
 const args=process.argv.slice(2);
@@ -18,7 +17,7 @@ try {
   if (args[0]==="--latest") {
     // Use the local Wrangler and bindings. Never execute upstream build scripts.
     const bundle=join(dir,"release.js");
-    writeFileSync(bundle,await downloadRelease());
+    writeFileSync(bundle,await buildBundle());
     args.splice(0,1,bundle,"--config","wrangler.jsonc","--no-bundle","--keep-vars");
   }
   try {
