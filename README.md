@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/spyisme/spotify-azan"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare"></a><br>
-  Cloudflare builds install the latest published Worker and try to enable daily updates. <a href="cloudflare/README.md#worker-updates">Review permissions and opt out</a><br>
+  GitHub deployment copies check for Worker updates every 12 hours. <a href="cloudflare/README.md#worker-updates">Review permissions and opt out</a><br>
   $0/month on Cloudflare Free · Spotify Premium required · <a href="cloudflare/README.md#cloudflare-free-plan-usage">See estimated usage</a>
 </p>
 

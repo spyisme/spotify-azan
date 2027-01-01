@@ -2,7 +2,6 @@ import zones from "../windows/zones.json" with {type:"json"};
 import {defaults, loadDay, nextWake, refreshDays, tick, log, cancel, activeDevice} from "./schedule.js";
 import {begin, complete, random, spotify, SpotifyError, open, seal} from "./spotify.js";
 import {validateWebhook, sendWebhook} from "./webhook.js";
-import {updates} from "./updates.js";
 import {playbackTest} from "./playback-test.js";
 import {accessPage} from "./access-page.js";
 
@@ -83,13 +82,6 @@ async function handle(req,env,email) {
       req.headers.get("Content-Type")!=="application/json")) return fail("Invalid request.",403);
   if (req.method==="GET" && path==="/api/status") return reply(view(await read(env.DB)));
   if (req.method==="GET" && path==="/api/zones") return reply(zones);
-  if (post && path==="/api/updates") {
-    const clock=env.CLOCK.get(env.CLOCK.idFromName("updates"));
-    const result=await clock.fetch(new Request("https://clock.internal/updates",{
-      method:"POST",body:JSON.stringify(await req.json())
-    }));
-    return reply(await result.json(),result.status);
-  }
   if (post && path==="/api/webhook") {
     const {action,config}=await req.json();
     if (action==="load") {
@@ -293,13 +285,13 @@ export class PrayerClock {
   async fetch(request) {
     return this.ctx.blockConcurrencyWhile(async()=>{
       if (new URL(request.url).pathname==="/token-key") return Response.json(await this.tokenKey());
-      if (new URL(request.url).pathname==="/updates") return updates(this,await request.json());
       return Response.json(await this.arm());
     });
   }
   async alarm() {
     if (await this.ctx.storage.get("updates")) {
-      await this.ctx.blockConcurrencyWhile(()=>updates(this,{action:"daily"}));
+      // Retire the old update alarm without running the prayer scheduler.
+      await this.ctx.storage.delete("updates");
       return;
     }
     // Keep a recovery wake-up even if D1 is unavailable beyond platform retries.

@@ -1,2 +1,2 @@
 // Increment for each Worker release, then run npm run package:worker.
-export const version = 44;
+export const version = 45;

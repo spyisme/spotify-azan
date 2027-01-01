@@ -29,10 +29,6 @@ fieldset{min-width:0;margin:0;padding:0;border:none}
 textarea{resize:vertical;font:14px/1.5 monospace;display:block}
 .sample{border-left:3px solid var(--green);padding:10px 14px;background:#0f2025;color:white}
 #hookResult:not(:empty){margin:14px 0 0}
-#updates summary{cursor:pointer;color:var(--green);font-weight:600;margin:14px 0}
-.updateNotice{width:100%;color:var(--green);margin-bottom:16px}
-#updates li{font-size:14px}
-#updateFeedback:not(:empty){margin:14px 0 0}
 @media(max-width:360px){nav button{font-size:12px;padding-inline:2px}}
 input[type=checkbox]{width:20px;height:20px;margin:0;accent-color:var(--green);flex:none}
 button{cursor:pointer;background:#243d43;font-weight:600;font-size:14px}

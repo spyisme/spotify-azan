@@ -18,8 +18,8 @@ export async function latestRelease(request=fetch) {
   return release;
 }
 
-export async function downloadRelease(request=fetch) {
-  const release=await latestRelease(request);
+export async function downloadRelease(request=fetch,release=undefined) {
+  release ??= await latestRelease(request);
   if (release.version<version) throw Error("Refusing to install an older release");
   const bytes=await githubFile(request,"release.js",15000);
   const digest=await crypto.subtle.digest("SHA-256",bytes);

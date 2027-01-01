@@ -79,26 +79,15 @@ The Worker encrypts webhook settings in D1. Anyone with dashboard access can vie
 
 ## Worker updates
 
-On Cloudflare Workers Builds, `npm run deploy` on `main` installs the latest published Worker from this repository. It tries to create a deploy hook and store it as the Worker secret `AZAN_UPDATE_HOOK`. The first dashboard visit after setup enables daily updates. Check **Settings → Worker updates** to confirm. The Cloudflare API token stays in the build environment.
+GitHub deployment copies, including private repositories, check the public Spotify Azan release at 00:17 and 12:17 UTC. GitHub can delay scheduled runs. The upstream repository skips the job. In your copy, open **Actions → Worker updates → Run workflow** to check immediately.
 
-To use only your own source files, choose `npm run deploy:source` as the deploy command during setup. Local `npm run deploy` also builds from source.
+The workflow verifies the SHA-256 digest, then commits only cloudflare/release.js and cloudflare/release.json when the build number increases. Cloudflare Workers Builds deploys that bundle on push using your own Wrangler settings and bindings. The dashboard and prayer scheduler do no update work. No deploy hook, personal token or Cloudflare credentials in GitHub are needed.
 
-Open **Settings → Worker updates** to see the installed build and check for a newer release. Opening the dashboard checks the public release manifest at most once a day. **Check now** bypasses the cache. Home shows a notice when a newer build is available.
+Keep GitHub Actions enabled and allow the workflow to write contents on the default branch. Connect that branch to Workers Builds with automatic deployments enabled and the deploy command `npm run deploy`. Check that the copy includes .github/workflows/worker-updates.yml. Private repositories use the owner's Actions allowance. A protected branch or restricted organization policy can block automated pushes.
 
-Use automatic installation only if you trust the maintainers of [the deployment repository](https://github.com/spyisme/spotify-azan) to publish code that will run with access to your Worker’s data, including Spotify credentials and webhook settings.
+Only enable updates if you trust [the upstream project](https://github.com/spyisme/spotify-azan) with your Worker's data. To stop updates, disable **Worker updates** in GitHub Actions. To deploy your own source edits instead of the packaged release, also switch the deploy command to npm run deploy:source.
 
-If Cloudflare denies hook creation or the build lacks the required permissions, the deployment can still succeed. When the dashboard shows auto-update is off and no automatic hook is available, follow these steps.
-
-1. In Cloudflare, open your existing Worker and go to **Settings → Builds**. A Git-connected production branch is required.
-2. Change the deploy command to `npm run deploy:latest`. This uses your local Wrangler configuration, Worker name, database and Durable Object bindings. It downloads the published bundle and checks its SHA-256 digest against the release manifest. Your Git files stay unchanged. Custom edits to the Worker code will no longer run.
-3. In **Deploy Hooks**, create a [hook for the production branch](https://developers.cloudflare.com/workers/ci-cd/builds/deploy-hooks/). Treat its URL as a secret.
-4. Paste the URL into **Settings → Worker updates → Set up auto-update** on the Spotify Azan dashboard. Select **Enable auto-update**. The encrypted hook is stored in a separate Durable Object instance. No Cloudflare management token is needed at runtime.
-
-The first check runs after about one minute, then daily even with scheduling off. **Update now** requests a build immediately when a newer version is available. A queued build can still fail. Check the build history in Cloudflare and reload the dashboard after deployment. Each version gets one automatic build request after Cloudflare accepts it. If needed, retry manually after ten minutes.
-
-To stop automatic checks in the background, select **Turn off auto-update**. Set `npm run deploy:source` in Cloudflare to build from your own repository again. This can revert the Worker to the code in your repository. Delete the unused hook in Cloudflare.
-
-**Upgrading from the retired repository** requires one manual update. Use the current [main branch](https://github.com/spyisme/spotify-azan) with your existing `wrangler.jsonc` and bindings. Run `npm ci` and `npm run deploy` for the same Worker. Future releases requiring binding changes or migrations may still need a manual upgrade.
+Older copies need a one-time migration. Bring over the workflow, cloudflare directory, and package scripts from the current template. Preserve your own wrangler.jsonc and bindings. Remove obsolete deploy hooks if previously configured. New bindings and migrations may still require manual changes.
 
 ## Development
 
