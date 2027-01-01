@@ -13,7 +13,7 @@
 <header><span class="moon" aria-hidden="true"></span><strong>Spotify Azan</strong><button id="logout" class="plain" hidden>Sign out</button></header>
 <p id="message" role="status"></p>
 <section id="dashboard" hidden>
-<nav id="tabs" aria-label="Dashboard"><button data-tab="home">Home</button><button data-tab="settings">Settings</button><button data-tab="webhooks">Webhooks</button><button data-tab="logs">Activity</button></nav>
+<nav id="tabs" aria-label="Dashboard"><button data-tab="home">Home</button><button data-tab="settings">Settings</button><button data-tab="webhooks">Webhooks</button><button data-tab="logs">Activity</button><button data-tab="update">Update</button></nav>
 <section id="home">
   <div class="sky">
     <p id="place"></p><small>Next prayer</small>
@@ -116,6 +116,25 @@
   <p id="hookResult" role="status"></p>
 </form>
 <section id="logs" class="panel" hidden><small>Activity</small><h2>Recent checks and changes</h2><p>Last 50 events in your selected time zone.</p><ol id="events"></ol><button id="refresh">Refresh</button></section>
+<section id="update" class="panel" hidden>
+  <small>Worker version</small>
+  <div role="status">
+    <h2 id="releaseTitle">Checking for updates…</h2>
+    <p id="releaseBuilds"></p>
+  </div>
+  <button id="releaseCheck">Check again</button>
+  <div id="releaseGuide" hidden>
+    <h3>Update manually</h3>
+    <p>GitHub checks every 12 hours. To install the latest build sooner, run the workflow yourself.</p>
+    <a id="releaseLink" target="_blank" rel="noopener noreferrer">Open Worker updates in GitHub Actions ↗</a>
+    <ol>
+      <li id="releaseRepo"></li>
+      <li>Select <strong>Run workflow</strong>, keep the default branch selected, then click <strong>Run workflow</strong> to confirm.</li>
+      <li>Wait for the run to finish and Cloudflare to deploy the build. Reload this page to verify the installed version.</li>
+    </ol>
+    <p>You need write access to the deployment repository to run the workflow.</p>
+  </div>
+</section>
 </section>
 </main>
 </body>

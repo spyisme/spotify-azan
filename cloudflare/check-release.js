@@ -10,5 +10,6 @@ if (latest.version>installed.version) {
   // Only copy verified data. Never execute downloaded code in the write-enabled job.
   const bytes=await downloadRelease(fetch,latest);
   await writeFile(new URL("./release.js",import.meta.url),bytes);
-  await writeFile(manifest,JSON.stringify({format:1,version:latest.version,sha256:latest.sha256})+"\n");
+  const repository=process.env.GITHUB_REPOSITORY;
+  await writeFile(manifest,JSON.stringify({format:1,version:latest.version,sha256:latest.sha256,repository})+"\n");
 }

@@ -29,7 +29,12 @@ fieldset{min-width:0;margin:0;padding:0;border:none}
 textarea{resize:vertical;font:14px/1.5 monospace;display:block}
 .sample{border-left:3px solid var(--green);padding:10px 14px;background:#0f2025;color:white}
 #hookResult:not(:empty){margin:14px 0 0}
-@media(max-width:360px){nav button{font-size:12px;padding-inline:2px}}
+#releaseGuide{border-top:1px solid var(--border);margin-top:20px;font-size:14px;overflow-wrap:anywhere}
+#releaseGuide h3{margin:18px 0 8px;font-size:18px}
+#releaseGuide ol{padding-left:22px;list-style:decimal}
+#releaseGuide li{margin:10px 0;border:0;padding:0}
+@media(max-width:420px){nav{gap:1px;padding:3px}nav button{font-size:clamp(11px,3.4vw,13px);padding-inline:2px}}
+@media(max-width:340px){nav{flex-wrap:wrap}nav button{flex-basis:30%}}
 input[type=checkbox]{width:20px;height:20px;margin:0;accent-color:var(--green);flex:none}
 button{cursor:pointer;background:#243d43;font-weight:600;font-size:14px}
 button:hover{filter:brightness(1.2)}

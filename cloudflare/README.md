@@ -81,7 +81,7 @@ The Worker encrypts webhook settings in D1. Anyone with dashboard access can vie
 
 GitHub deployment copies, including private repositories, check the public Spotify Azan release at 00:17 and 12:17 UTC. GitHub can delay scheduled runs. The upstream repository skips the job. In your copy, open **Actions → Worker updates → Run workflow** to check immediately.
 
-The workflow verifies the SHA-256 digest, then commits only cloudflare/release.js and cloudflare/release.json when the build number increases. Cloudflare Workers Builds deploys that bundle on push using your own Wrangler settings and bindings. The dashboard and prayer scheduler do no update work. No deploy hook, personal token or Cloudflare credentials in GitHub are needed.
+The workflow verifies the SHA-256 digest, then commits only cloudflare/release.js and cloudflare/release.json when the build number increases. Cloudflare Workers Builds deploys that bundle on push using your own Wrangler settings and bindings. Open **Update** beside **Activity** to compare the installed build with the published release. If a newer build is available, follow the link to the deployment repository’s workflow and select **Run workflow** on the default branch. The tab only checks when opened or refreshed. No deploy hook, personal token or Cloudflare credentials in GitHub are needed.
 
 Keep GitHub Actions enabled and allow the workflow to write contents on the default branch. Connect that branch to Workers Builds with automatic deployments enabled and the deploy command `npm run deploy`. Check that the copy includes .github/workflows/worker-updates.yml. Private repositories use the owner's Actions allowance. A protected branch or restricted organization policy can block automated pushes.
 

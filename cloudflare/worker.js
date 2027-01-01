@@ -1,3 +1,5 @@
+import {version} from "./version.js";
+import {latestRelease} from "./release-client.js";
 import zones from "../windows/zones.json" with {type:"json"};
 import {defaults, loadDay, nextWake, refreshDays, tick, log, cancel, activeDevice} from "./schedule.js";
 import {begin, complete, random, spotify, SpotifyError, open, seal} from "./spotify.js";
@@ -82,6 +84,15 @@ async function handle(req,env,email) {
       req.headers.get("Content-Type")!=="application/json")) return fail("Invalid request.",403);
   if (req.method==="GET" && path==="/api/status") return reply(view(await read(env.DB)));
   if (req.method==="GET" && path==="/api/zones") return reply(zones);
+  if (req.method==="GET" && path==="/api/update") {
+    const repo=env.AZAN_REPOSITORY;
+    const repository=/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(repo || "") &&
+      repo.toLowerCase()!=="spyisme/spotify-azan" ? repo : null;
+    let latest=null;
+    try { latest=(await latestRelease()).version; }
+    catch { console.warn("Could not read the public Worker release manifest."); }
+    return reply({installed:version,latest,repository});
+  }
   if (post && path==="/api/webhook") {
     const {action,config}=await req.json();
     if (action==="load") {

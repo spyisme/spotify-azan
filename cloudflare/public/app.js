@@ -38,8 +38,40 @@ function tab(name) {
     $(button.dataset.tab).hidden = !active;
   }
   window.scrollTo(0,0);
+  if(name==="update") checkRelease();
   if(name==="webhooks" && !hookLoaded) webhook("load");
 }
+async function checkRelease() {
+  const button=$("releaseCheck");
+  if(button.disabled) return;
+  button.disabled=true;
+  $("releaseGuide").hidden=true;
+  $("releaseTitle").textContent="Checking for updates…";
+  $("releaseBuilds").textContent="";
+  try {
+    const {installed,latest,repository}=await api("update");
+    const behind=latest!==null && latest>installed;
+    $("releaseTitle").textContent=latest===null ? "Update check unavailable" :
+      behind ? "Build "+latest+" available" : installed===latest ? "Up to date" : "Ahead of the published release";
+    $("releaseBuilds").textContent="Installed build "+installed+
+      (latest===null ? " · Could not reach the release manifest. Try again later." : " · Latest build "+latest);
+    if(behind) {
+      const link=$("releaseLink");
+      link.href=repository ? "https://github.com/"+repository+"/actions/workflows/worker-updates.yml" :
+        "https://github.com/dashboard/repositories";
+      link.textContent=repository ? "Open Worker updates in GitHub Actions ↗" : "Find your deployment repository on GitHub ↗";
+      $("releaseRepo").textContent=repository ? "Sign in to GitHub and open the workflow for "+repository+" using the link above." :
+        "Open the repository connected to this Worker, then select Actions → Worker updates.";
+      $("releaseGuide").hidden=false;
+    }
+  } catch(error) {
+    $("releaseTitle").textContent="Update check unavailable";
+    $("releaseBuilds").textContent=error.message;
+  } finally {
+    button.disabled=false;
+  }
+}
+$("releaseCheck").onclick=checkRelease;
 let hookLoaded=false, hookBusy=false;
 function hookTypeChanged() {
   const discord=$("hookType").value==="discord";

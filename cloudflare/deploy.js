@@ -21,6 +21,18 @@ try {
     writeFileSync(bundle,await downloadRelease(latest ? fetch : local));
     args.splice(0,latest ? 1 : 0,bundle,"--config","wrangler.jsonc","--no-bundle","--keep-vars");
   }
+  if (packaged || args.includes("--no-bundle")) {
+    // Only pass the repository slug. Git remotes can contain credentials.
+    let {repository}=JSON.parse(readFileSync(new URL("./release.json",import.meta.url),"utf8"));
+    if (!repository) {
+      try {
+        const remote=execFileSync("git",["remote","get-url","origin"],{encoding:"utf8",stdio:["ignore","pipe","ignore"]});
+        repository=remote.trim().match(/github\.com[/:]([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/i)?.[1];
+      } catch { /* The dashboard can still direct users to their repositories. */ }
+    }
+    if (/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(repository || ""))
+      args.push("--var","AZAN_REPOSITORY:"+repository);
+  }
   try {
     execFileSync(process.execPath,[cli,"deploy",...args],{
       stdio:"inherit",env:{...process.env,WRANGLER_OUTPUT_FILE_PATH:output}
