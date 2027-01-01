@@ -19,5 +19,4 @@ spotify-azan-linux*.tar.gz
 .wrangler/
 .dev.vars
 .dev.vars.*
-!.dev.vars.example
 node_modules/
