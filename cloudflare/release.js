@@ -1,5 +1,5 @@
 // cloudflare/version.js
-var version = 46;
+var version = 47;
 
 // cloudflare/release-client.js
 var source = "https://raw.githubusercontent.com/spyisme/spotify-azan/refs/heads/main/cloudflare/";
