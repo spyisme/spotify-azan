@@ -253,11 +253,12 @@ async function updateWorker(action) {
       "Auto-update is off. To update manually, run npm run deploy:latest in your deployment repository.";
     $("updateEnable").textContent=data.enabled?"Replace deploy hook":"Enable auto-update";
     $("updateSetup").querySelector("summary").textContent=data.enabled?"Change deploy hook":"Set up auto-update";
+    $("updateRestore").hidden=data.enabled || !data.canEnable;
     $("updateDisable").hidden=!data.enabled;
     $("updateInstall").hidden=!data.enabled || !available || data.queued===data.latest;
     $("updateFeedback").textContent=data.problem || (data.queued ?
       "Check Cloudflare Builds for progress. Reload after deployment to see the installed version." :
-      action==="disable" ? "Hook removed. Restore npm run deploy in Cloudflare to stop future builds from fetching updates." : "");
+      action==="disable" ? "Daily updates stopped. Use npm run deploy:source in Cloudflare to build only from your own files." : "");
     if(action==="enable" || action==="disable") {
       $("updateHook").value="";
       $("updateSetup").open=false;
@@ -271,7 +272,7 @@ async function updateWorker(action) {
     buttons.forEach(button=>button.disabled=false);
   }
 }
-for(const action of ["Check","Install","Enable","Disable"])
+for(const action of ["Check","Install","Enable","Disable","Restore"])
   $("update"+action).onclick=()=>updateWorker(action.toLowerCase());
 $("updateNotice").onclick=()=>{
   tab("settings");

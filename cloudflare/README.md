@@ -79,11 +79,15 @@ The Worker encrypts webhook settings in D1. Anyone with dashboard access can vie
 
 ## Worker updates
 
-The dashboard checks the published release manifest and reports when a newer Worker build is available.
+On Cloudflare Workers Builds, `npm run deploy` on `main` installs the latest published Worker from this repository. It tries to create a deploy hook and store it as the Worker secret `AZAN_UPDATE_HOOK`. The first dashboard visit after setup enables daily updates. Check **Settings → Worker updates** to confirm. The Cloudflare API token stays in the build environment.
+
+To use only your own source files, choose `npm run deploy:source` as the deploy command during setup. Local `npm run deploy` also builds from source.
 
 Open **Settings → Worker updates** to see the installed build and check for a newer release. Opening the dashboard checks the public release manifest at most once a day. **Check now** bypasses the cache. Home shows a notice when a newer build is available.
 
-Automatic installation is optional. Enable it only if you trust the maintainers of [the deployment repository](https://github.com/spyisme/spotify-azan) to publish code that will run with access to your Worker’s data, including Spotify credentials and webhook settings.
+Use automatic installation only if you trust the maintainers of [the deployment repository](https://github.com/spyisme/spotify-azan) to publish code that will run with access to your Worker’s data, including Spotify credentials and webhook settings.
+
+If Cloudflare denies hook creation or the build lacks the required permissions, the deployment can still succeed. When the dashboard shows auto-update is off and no automatic hook is available, follow these steps.
 
 1. In Cloudflare, open your existing Worker and go to **Settings → Builds**. A Git-connected production branch is required.
 2. Change the deploy command to `npm run deploy:latest`. This uses your local Wrangler configuration, Worker name, database and Durable Object bindings. It downloads the published bundle and checks its SHA-256 digest against the release manifest. Your Git files stay unchanged. Custom edits to the Worker code will no longer run.
@@ -92,13 +96,13 @@ Automatic installation is optional. Enable it only if you trust the maintainers 
 
 The first check runs after about one minute, then daily even with scheduling off. **Update now** requests a build immediately when a newer version is available. A queued build can still fail. Check the build history in Cloudflare and reload the dashboard after deployment. Each version gets one automatic build request after Cloudflare accepts it. If needed, retry manually after ten minutes.
 
-To stop automatic checks in the background, select **Turn off auto-update**. Restore `npm run deploy` in Cloudflare to build from your own repository again. This can revert the Worker to the code in your repository. Delete the unused hook in Cloudflare.
+To stop automatic checks in the background, select **Turn off auto-update**. Set `npm run deploy:source` in Cloudflare to build from your own repository again. This can revert the Worker to the code in your repository. Delete the unused hook in Cloudflare.
 
 **Upgrading from the retired repository** requires one manual update. Use the current [main branch](https://github.com/spyisme/spotify-azan) with your existing `wrangler.jsonc` and bindings. Run `npm ci` and `npm run deploy` for the same Worker. Future releases requiring binding changes or migrations may still need a manual upgrade.
 
 ## Development
 
-The deploy button builds `cloudflare/entry.js` from the default branch of this repository. For each Worker release, increment `cloudflare/version.js`, run `npm run package:worker` and `npm test`, then commit the generated `cloudflare/release.js` and `cloudflare/release.json` together with the source changes. Existing installations use those files for updates.
+The published bundle is built from `cloudflare/entry.js`. For each Worker release, increment `cloudflare/version.js`, run `npm run package:worker` and `npm test`, then commit the generated `cloudflare/release.js` and `cloudflare/release.json` together with the source changes. Existing installations use those files for updates.
 
 Use Node 24. Run `npm ci` and `npm test`. To run locally, add [a simulated Access identity](https://developers.cloudflare.com/changelog/post/2026-08-14-workers-access/) under `access.dev` in your local config, then run `npm run dev`. Use a separate Spotify test app with `http://127.0.0.1:8787/callback`.
 

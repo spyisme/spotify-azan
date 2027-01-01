@@ -92,3 +92,62 @@ test("update checks are cached and only an opted-in, independent alarm starts a 
   assert.equal(storage.updates.hook,undefined);
 });
 
+
+import {automaticBuild,provisionUpdates} from "./provision-updates.js";
+import {updates} from "./updates.js";
+
+test("only main Workers Builds use automatic deployment",()=>{
+  const env={WORKERS_CI:"1",WORKERS_CI_BRANCH:"main"};
+  assert.ok(automaticBuild(env,[]));
+  assert.ok(!automaticBuild(env,["--source"]));
+  assert.ok(!automaticBuild({...env,WORKERS_CI_BRANCH:"preview"},[]));
+  assert.ok(!automaticBuild({},[]));
+});
+
+test("provision one hook for the deployed name and keep management credentials out of secrets",async()=>{
+  const account="1".repeat(32), worker={worker_name:"renamed"};
+  let saved,created=0;
+  const api=async(url,options)=>{
+    assert.equal(options.redirect,"error");
+    assert.equal(options.headers.Authorization,"Bearer management");
+    const path=new URL(url).pathname.split(account)[1];
+    if (path==="/builds/workers/renamed/deploy_hooks") {
+      assert.equal(options.method,"POST");
+      assert.equal(JSON.parse(options.body).branch,"main");
+      created++;
+      return Response.json({success:true,result:{branch:"main",deploy_hook_uuid:"a".repeat(32)}});
+    }
+    assert.equal(path,"/workers/scripts/renamed/secrets");
+    if (options.method==="PUT") saved=JSON.parse(options.body);
+    return Response.json({success:true,result:saved?[{name:saved.name}]:[]});
+  };
+  for(let i=0;i<2;i++) await provisionUpdates(worker,"management",account,api);
+  assert.equal(created,1);
+  assert.deepEqual(saved,{name:"AZAN_UPDATE_HOOK",type:"secret_text",
+    text:"https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/"+"a".repeat(32)});
+  await assert.rejects(provisionUpdates(worker,"management",account,async()=>new Response("private",{status:403})),{status:403});
+});
+
+test("first dashboard visit schedules updates, respects opt-out and allows restore",async()=>{
+  const storage={
+    get(k){return structuredClone(this[k]);},
+    put(k,v){this[k]=structuredClone(v);},
+    setAlarm(at){this.at=at;},deleteAlarm(){this.at=null;}
+  };
+  const clock=new PrayerClock({storage},{AZAN_UPDATE_HOOK:hook});
+  let builds=0;
+  const call=async action=>(await updates(clock,{action},async url=>{
+    if(url===hook){builds++;return Response.json({success:true});}
+    return Response.json(release);
+  })).json();
+  const first=await call("status");
+  assert.ok(first.enabled && storage.at);
+  assert.ok(!JSON.stringify([first,storage]).includes("private-test"));
+  await call("daily");
+  assert.equal(builds,1);
+  await call("disable");
+  assert.equal((await call("status")).enabled,false);
+  assert.equal(storage.at,null);
+  assert.equal((await call("restore")).enabled,true);
+  assert.ok(storage.at);
+});

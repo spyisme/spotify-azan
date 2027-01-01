@@ -5,6 +5,7 @@
   "scripts": {
     "package:worker": "node cloudflare/package-release.js",
     "deploy": "node cloudflare/deploy.js",
+    "deploy:source": "node cloudflare/deploy.js --source",
     "deploy:latest": "node cloudflare/deploy.js --latest",
     "dev": "wrangler dev --test-scheduled",
     "test": "node --test cloudflare/*.test.js"

@@ -10,16 +10,29 @@ export async function updates(clock,{action,hook},request=fetch) {
   const store=clock.ctx.storage;
   const state=await store.get("updates") || {};
   const now=Date.now();
+  const managed=clock.env.AZAN_UPDATE_HOOK;
+  const canEnable=typeof managed==="string" && hookPattern.test(managed);
+  if (canEnable && action==="status" && !state.hook && !state.disabled) {
+    state.hook=await seal(managed,await clock.tokenKey());
+    await store.put("updates",state);
+    await store.setAlarm(now+60000);
+  }
+  if (canEnable && action==="restore") {
+    action="enable";
+    hook=managed;
+  }
   const fail=(error,status=400)=>Response.json({error},{status});
   if (action==="enable") {
     if (typeof hook!=="string" || hook.length>512 || !hookPattern.test(hook))
       return fail("Paste the Cloudflare Workers Builds deploy hook URL.");
+    delete state.disabled;
     state.hook=await seal(hook,await clock.tokenKey());
     delete state.queued;
     delete state.error;
     await store.put("updates",state);
     await store.setAlarm(now+60000);
   } else if (action==="disable") {
+    state.disabled=true;
     delete state.hook;
     delete state.error;
     await store.put("updates",state);
@@ -65,7 +78,7 @@ export async function updates(clock,{action,hook},request=fetch) {
     }
   } else return fail("Unknown update action.");
   const pending=state.queued>version && state.queued===state.latest;
-  return Response.json({version,latest:state.latest,checked:state.checked,enabled:!!state.hook,
+  return Response.json({version,latest:state.latest,checked:state.checked,enabled:!!state.hook,canEnable,
     queued:pending && now-state.sent<600000 ? state.queued : null,
     problem:state.error || (pending && now-state.sent>=600000 ?
       "The requested version is not running yet. Check Cloudflare Builds before retrying." : null)});
