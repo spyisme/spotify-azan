@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "package:worker": "node cloudflare/package-release.js",
     "deploy": "node cloudflare/deploy.js",
     "deploy:latest": "node cloudflare/deploy.js --latest",
     "dev": "wrangler dev --test-scheduled",

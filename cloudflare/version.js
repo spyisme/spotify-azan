@@ -1,2 +1,2 @@
-// The mirror workflow stamps each tested build with its increasing run number.
-export const version = 0;
+// Increment for each Worker release, then run npm run package:worker.
+export const version = 42;

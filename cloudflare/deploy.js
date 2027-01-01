@@ -1,6 +1,6 @@
 import {execFileSync} from "node:child_process";
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
-import {downloadRelease} from "./release.js";
+import {downloadRelease} from "./release-client.js";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";

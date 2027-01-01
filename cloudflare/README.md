@@ -94,9 +94,11 @@ The first check runs after about one minute, then daily even with scheduling off
 
 To stop automatic checks in the background, select **Turn off auto-update**. Restore `npm run deploy` in Cloudflare to build from your own repository again. This can revert the Worker to the code in your repository. Delete the unused hook in Cloudflare.
 
-**Upgrading an older installation** requires one manual update. Copy the new deployment repository's `cloudflare/` directory, `package.json` and `package-lock.json` into your existing deployment repository, keeping your own `wrangler.jsonc` and bindings. Deploy to the same Worker. Future releases requiring binding changes or migrations may still need a manual upgrade.
+**Upgrading from the retired repository** requires one manual update. Use the current [main branch](https://github.com/spyisme/spotify-azan) with your existing `wrangler.jsonc` and bindings. Run `npm ci` and `npm run deploy` for the same Worker. Future releases requiring binding changes or migrations may still need a manual upgrade.
 
 ## Development
+
+The deploy button builds `cloudflare/entry.js` from the default branch of this repository. For each Worker release, increment `cloudflare/version.js`, run `npm run package:worker` and `npm test`, then commit the generated `cloudflare/release.js` and `cloudflare/release.json` together with the source changes. Existing installations use those files for updates.
 
 Use Node 24. Run `npm ci` and `npm test`. To run locally, add [a simulated Access identity](https://developers.cloudflare.com/changelog/post/2026-08-14-workers-access/) under `access.dev` in your local config, then run `npm run dev`. Use a separate Spotify test app with `http://127.0.0.1:8787/callback`.
 

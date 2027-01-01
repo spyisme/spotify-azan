@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {downloadRelease,source} from "./release.js";
+import {downloadRelease,latestRelease,source} from "./release-client.js";
+import {readFile} from "node:fs/promises";
 import {version} from "./version.js";
 import worker,{PrayerClock} from "./worker.js";
 
@@ -9,7 +10,18 @@ const hook="https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/pri
 const bundle="export default {};";
 const release={version:version+1,format:1,sha256:createHash("sha256").update(bundle).digest("hex")};
 
-test("only accept a matching release bundle from the official mirror",async()=>{
+test("the published Worker matches the installed version and manifest",async()=>{
+  assert.equal(source,"https://raw.githubusercontent.com/spyisme/spotify-azan/refs/heads/main/cloudflare/");
+  const request=async url=>new Response(await readFile(new URL(url.slice(source.length),import.meta.url)));
+  assert.equal((await latestRelease(request)).version,version);
+  assert.ok(version>0);
+  await downloadRelease(request);
+  const published=await import("./release.js");
+  assert.equal(typeof published.default.fetch,"function");
+  assert.equal(typeof published.PrayerClock,"function");
+});
+
+test("only accept a matching release bundle from the main repository",async()=>{
   const request=async (url,options)=>{
     assert.equal(options.redirect,"follow");
     if(url===source+"release.json") return new Response(JSON.stringify(release));

@@ -1,4 +1,4 @@
-import {latestRelease} from "./release.js";
+import {latestRelease} from "./release-client.js";
 import {version} from "./version.js";
 import {open,seal} from "./spotify.js";
 
